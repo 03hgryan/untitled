@@ -86,7 +86,8 @@ async function replayInteraction(interaction: Interaction) {
       // Click the element
       (element as HTMLElement).click();
 
-      console.log("Clicked:", interaction.description);
+      console.log("Clicked description:", interaction.description);
+      console.log("Clicked selector:", interaction.selector);
       break;
 
     case "input":
@@ -158,13 +159,25 @@ async function waitForPossibleNavigation(timeout = 3000) {
   });
 }
 
+// function getSelectorFromElement(element: Element): string {
+//   // Implement your logic to generate a unique selector for the element
+//   return element.tagName.toLowerCase();
+// }
+
 function waitForElement(selector: string, timeout = 5000): Promise<Element | null> {
   return new Promise((resolve) => {
     const element = document.querySelector(selector);
     if (element) {
+      // console.log passed selector
+      console.log("Element to replay:", selector);
+      // console.log element
+      console.log("Element found:", element);
+      // console.log found element selector
+      console.log("Found element selector:", getSelectorFromElementFound(element));
       resolve(element);
       return;
     }
+    console.log("Element not found, waiting for it...");
 
     const observer = new MutationObserver(() => {
       const element = document.querySelector(selector);
@@ -188,8 +201,16 @@ function waitForElement(selector: string, timeout = 5000): Promise<Element | nul
 }
 
 let isRecording = false;
+let isSelecting = false;
 
 function handleClick(event: MouseEvent) {
+  if (isSelecting) {
+    // send selected element to background.ts
+    const target = event.target as HTMLElement;
+    console.log("Selected element:", target);
+    chrome.runtime.sendMessage({ type: "select", data: target });
+  }
+
   if (!isRecording) return;
 
   const target = event.target as HTMLElement;
@@ -235,6 +256,16 @@ chrome.storage.onChanged.addListener((changes, namespace) => {
   }
 });
 
+chrome.storage.local.get("isSelecting", (data) => {
+  isSelecting = data.isSelecting;
+});
+
+chrome.storage.onChanged.addListener((changes, namespace) => {
+  if (changes.isSelecting) {
+    isSelecting = changes.isSelecting.newValue;
+  }
+});
+
 async function typeText(element: HTMLInputElement, text: string) {
   for (const char of text) {
     element.value += char;
@@ -244,6 +275,33 @@ async function typeText(element: HTMLInputElement, text: string) {
 }
 
 function getSelector(elm: HTMLElement): string {
+  // Prefer ID if available
+  if (elm.id) return `#${elm.id}`;
+
+  // For form elements, try name attribute
+  if (elm.getAttribute("name")) {
+    return `[name="${elm.getAttribute("name")}"]`;
+  }
+
+  // Handle body tag
+  if (elm.tagName === "BODY") return "BODY";
+
+  const parent = elm.parentElement;
+  if (!parent) return elm.tagName;
+
+  const siblings = Array.from(parent.children);
+  const sameTagSiblings = siblings.filter((e) => e.tagName === elm.tagName);
+  const index = sameTagSiblings.indexOf(elm);
+
+  if (sameTagSiblings.length > 1) {
+    return `${getSelector(parent)} > ${elm.tagName}:nth-of-type(${index + 1})`;
+  } else {
+    return `${getSelector(parent)} > ${elm.tagName}`;
+  }
+}
+
+function getSelectorFromElementFound(elm: any) {
+  console.log("Generating selector for found element:", elm);
   // Prefer ID if available
   if (elm.id) return `#${elm.id}`;
 

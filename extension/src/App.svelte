@@ -115,6 +115,29 @@
     chrome.storage.local.set({ interactions });
   }
 
+  let isSelecting = false;
+  async function startSelecting() {
+    try {
+      // set isSelecting to true in chrome storage
+      await chrome.storage.local.set({ isSelecting: true });
+      isSelecting = true;
+    } catch (error) {
+      console.error("Error selecting element:", error);
+      alert("Error selecting element: " + error);
+    }
+  }
+
+  async function stopSelecting() {
+    try {
+      // set isSelecting to false in chrome storage
+      await chrome.storage.local.set({ isSelecting: false });
+      isSelecting = false;
+    } catch (error) {
+      console.error("Error stopping element selection:", error);
+      alert("Error stopping element selection: " + error);
+    }
+  }
+
   // Listen for changes in storage to update interactions
   if (chrome.storage) {
     chrome.storage.onChanged.addListener((changes, namespace) => {
@@ -140,6 +163,12 @@
       {:else}
         <button on:click={startReplaying} disabled={isReplaying || interactions.length === 0}> Replay </button>
       {/if}
+
+      <div>
+        <!-- if selecting deactivate button -->
+        <button on:click={startSelecting} disabled={isSelecting}>Select Element</button>
+        <button on:click={stopSelecting} disabled={!isSelecting}>Stop Selecting</button>
+      </div>
     </div>
   </div>
 

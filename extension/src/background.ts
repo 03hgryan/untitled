@@ -31,6 +31,11 @@ chrome.runtime.onMessage.addListener((message: ReplayMessage, sender, sendRespon
       });
     return true; // Keep message channel open for async response
   }
+  if (message.type === "select") {
+    console.log("Element selected:", message.data);
+    // Handle the selected element as needed
+    return true;
+  }
 });
 
 async function handleReplay(data: { interactions: Interaction[]; initialUrl: string }) {
