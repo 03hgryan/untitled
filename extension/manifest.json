@@ -1,17 +1,17 @@
 {
   "manifest_version": 3,
-  "name": "Svelte Chrome Extension",
+  "name": "Vision Web Automation Extension",
   "version": "1.0",
-  "description": "A simple Chrome extension built with Svelte.",
+  "description": "Chrome extension with vision-based web automation capabilities.",
   "action": {
     "default_popup": "index.html",
     "default_icon": "public/vite.svg"
   },
-  "permissions": ["activeTab", "storage", "scripting"],
+  "permissions": ["activeTab", "storage", "scripting", "tabs"],
   "background": {
     "service_worker": "src/background.js"
   },
-  "host_permissions": ["<all_urls>"],
+  "host_permissions": ["<all_urls>", "http://localhost:8000/*"],
   "content_scripts": [
     {
       "matches": ["<all_urls>"],

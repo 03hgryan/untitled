@@ -150,44 +150,37 @@
   }
 </script>
 
-<main>
-  <!-- top bar -->
-  <div style="border-bottom: 1px solid #ccc;">
-    <div style="display: flex; justify-content: space-between; margin: 10px;">
-      <button on:click={startRecording} disabled={isRecording || isReplaying}>Start</button>
-      <button on:click={stopRecording} disabled={!isRecording || isReplaying}>Stop</button>
-      <button on:click={clear} disabled={isReplaying || interactions.length === 0}>Clear</button>
+<!-- top bar -->
+<div style="border-bottom: 1px solid #ccc;">
+  <div style="display: flex; justify-content: space-between; margin: 10px;">
+    <button on:click={startRecording} disabled={isRecording || isReplaying}>Start</button>
+    <button on:click={stopRecording} disabled={!isRecording || isReplaying}>Stop</button>
+    <button on:click={clear} disabled={isReplaying || interactions.length === 0}>Clear</button>
 
-      <!-- if is replaying show replaying and stop replaying button -->
-      {#if isReplaying}
-        Replaying... <button on:click={stopReplaying}>Stop Replaying</button>
-      {:else}
-        <button on:click={startReplaying} disabled={isReplaying || interactions.length === 0}> Replay </button>
-      {/if}
+    <!-- if is replaying show replaying and stop replaying button -->
+    {#if isReplaying}
+      Replaying... <button on:click={stopReplaying}>Stop Replaying</button>
+    {:else}
+      <button on:click={startReplaying} disabled={isReplaying || interactions.length === 0}> Replay </button>
+    {/if}
 
-      <div>
-        <!-- if selecting deactivate button -->
-        <button on:click={startSelecting} disabled={isSelecting}>Select Element</button>
-        <button on:click={stopSelecting} disabled={!isSelecting}>Stop Selecting</button>
-      </div>
+    <div>
+      <!-- if selecting deactivate button -->
+      <button on:click={startSelecting} disabled={isSelecting}>Select Element</button>
+      <button on:click={stopSelecting} disabled={!isSelecting}>Stop Selecting</button>
     </div>
   </div>
+</div>
 
-  <p style="font-size: 25px; font-weight: bold;">Current Status</p>
-  <p>{isRecording ? "Recording..." : "Not recording"}</p>
-  <ul>
-    {#each interactions as interaction}
-      <li>{interaction.description}</li>
-    {/each}
-  </ul>
-</main>
+<p style="font-size: 25px; font-weight: bold;">Current Status</p>
+<p>{isRecording ? "Recording..." : "Not recording"}</p>
+<ul>
+  {#each interactions as interaction}
+    <li>{interaction.description}</li>
+  {/each}
+</ul>
 
 <style>
-  main {
-    text-align: center;
-    padding: 10px;
-    max-width: 240px;
-  }
   ul {
     list-style-type: none;
     padding: 0;

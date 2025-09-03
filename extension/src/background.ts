@@ -18,7 +18,33 @@ interface ReplayMessage {
   };
 }
 
-chrome.runtime.onMessage.addListener((message: ReplayMessage, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
+  if (message.type === "ping") {
+    console.log("Background script received ping");
+    sendResponse({ status: "pong", timestamp: Date.now() });
+    return true;
+  }
+  
+  // Forward messages from content script to popup
+  if (message.type === "CLICK_CAPTURED" || message.type === "CLICK_CAPTURE_STOPPED") {
+    console.log("Background: Forwarding message to popup:", message);
+    
+    // Store in background script state for popup to retrieve
+    if (message.type === "CLICK_CAPTURED") {
+      // Store the captured coordinates
+      chrome.storage.local.set({
+        testClickCoordinates: { x: message.x, y: message.y },
+        testLastCapturedElement: message.element
+      });
+    }
+    
+    if (message.type === "CLICK_CAPTURE_STOPPED") {
+      chrome.storage.local.set({ testIsListening: false });
+    }
+    
+    sendResponse({ success: true });
+    return true;
+  }
   if (message.type === "replay") {
     console.log("Received replay message:", message.data);
     handleReplay(message.data)
@@ -36,6 +62,30 @@ chrome.runtime.onMessage.addListener((message: ReplayMessage, sender, sendRespon
     console.log("Element selected:", message.data);
     // Handle the selected element as needed
     return true;
+  }
+  if (message.type === "VISION_ACTION") {
+    console.log("Vision action requested:", message);
+    handleVisionAction(message)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("Vision action failed:", error);
+      });
+    return true; // Keep message channel open for async response
+  }
+  if (message.type === "VISION_API_REQUEST") {
+    console.log("Vision API request:", message);
+    handleVisionApiRequest(message)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("Vision API request failed:", error);
+      });
+    return true; // Keep message channel open for async response
   }
 });
 
@@ -200,4 +250,274 @@ function waitForTabLoad(tabId: number): Promise<void> {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Vision-based automation handlers
+interface VisionActionMessage {
+  type: "VISION_ACTION";
+  action: "click" | "type" | "hover";
+  coordinates: { x: number; y: number };
+  text?: string;
+  tabId: number;
+}
+
+async function handleVisionAction(message: VisionActionMessage) {
+  const { action, coordinates, text, tabId } = message;
+  
+  try {
+    console.log(`Performing ${action} action via content script`);
+    
+    // Add delay to ensure popup has time to close
+    console.log("Waiting for popup to close...");
+    await delay(500);
+    
+    let result;
+    switch (action) {
+      case "click":
+        result = await chrome.tabs.sendMessage(tabId, {
+          type: "CLICK_AT_COORDINATES",
+          coordinates: { x: coordinates.x, y: coordinates.y }
+        });
+        break;
+      case "type":
+        if (!text) {
+          throw new Error("Text is required for type action");
+        }
+        result = await chrome.tabs.sendMessage(tabId, {
+          type: "TYPE_AT_COORDINATES",
+          x: coordinates.x,
+          y: coordinates.y,
+          text: text
+        });
+        break;
+      case "hover":
+        result = await chrome.tabs.sendMessage(tabId, {
+          type: "HOVER_AT_COORDINATES",
+          coordinates: { x: coordinates.x, y: coordinates.y }
+        });
+        break;
+      default:
+        throw new Error(`Unknown action: ${action}`);
+    }
+    
+    if (!result.success) {
+      throw new Error(result.message);
+    }
+    
+    return { success: true, message: `${action} performed successfully: ${result.message}` };
+  } catch (error) {
+    console.error(`Vision action ${action} failed:`, error);
+    throw error;
+  }
+}
+
+
+// Vision API handlers
+interface VisionApiRequest {
+  type: "VISION_API_REQUEST";
+  operation: "analyze" | "execute";
+  targetDescription: string;
+  text?: string;
+  actionType?: "click" | "type" | "hover";
+}
+
+async function handleVisionApiRequest(message: VisionApiRequest) {
+  const { operation, targetDescription, text, actionType } = message;
+  
+  try {
+    // Get current active tab
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id) {
+      throw new Error('No active tab found');
+    }
+
+    // Capture screenshot and get viewport
+    const { screenshot, viewport } = await captureScreenshotAndViewport(tab.id);
+
+    if (operation === "analyze") {
+      return await analyzeScreenshot(screenshot, targetDescription, viewport);
+    } else if (operation === "execute" && actionType) {
+      return await executeVisionStep(screenshot, targetDescription, viewport, actionType, text);
+    } else {
+      throw new Error("Invalid operation or missing parameters");
+    }
+  } catch (error) {
+    console.error("Vision API request failed:", error);
+    throw error;
+  }
+}
+
+async function captureScreenshotAndViewport(tabId: number) {
+  // Get viewport dimensions from content script
+  const viewport = await chrome.tabs.sendMessage(tabId, { type: 'GET_VIEWPORT' });
+  
+  // Capture screenshot
+  const screenshot = await new Promise<string>((resolve, reject) => {
+    chrome.tabs.captureVisibleTab({
+      format: 'png',
+      quality: 100
+    }, (dataUrl) => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message));
+      } else {
+        resolve(dataUrl);
+      }
+    });
+  });
+
+  // Convert data URL to base64 (remove data:image/png;base64, prefix)
+  const base64 = screenshot.split(',')[1];
+
+  return {
+    screenshot: base64,
+    viewport: viewport || { width: 1920, height: 1080 }
+  };
+}
+
+async function analyzeScreenshot(screenshot: string, targetDescription: string, viewport: { width: number; height: number }) {
+  const payload = {
+    screenshot_base64: screenshot,
+    target_description: targetDescription,
+    viewport_width: viewport.width,
+    viewport_height: viewport.height
+  };
+
+  const response = await fetch('http://localhost:8000/api/automation/analyze-screenshot/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload)
+  });
+
+  if (!response.ok) {
+    throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+  }
+
+  return await response.json();
+}
+
+async function executeVisionStep(
+  screenshot: string, 
+  targetDescription: string, 
+  viewport: { width: number; height: number },
+  actionType: "click" | "type" | "hover",
+  text?: string
+) {
+  const payload = {
+    step_type: actionType,
+    target_description: targetDescription,
+    screenshot_base64: screenshot,
+    viewport_width: viewport.width,
+    viewport_height: viewport.height,
+    text
+  };
+
+  const response = await fetch('http://localhost:8000/api/automation/execute-step/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload)
+  });
+
+  if (!response.ok) {
+    throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+  }
+
+  const result = await response.json();
+
+  // If we got coordinates, perform the actual browser action
+  if (result.success && result.coordinates) {
+    console.log("API returned coordinates, performing browser action...", result.coordinates);
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id) {
+      try {
+        await performVisionAction(tab.id, actionType, result.coordinates, text);
+        console.log("Browser action completed successfully");
+      } catch (actionError) {
+        console.error("Failed to perform browser action:", actionError);
+        // Still return the API result, but note the action failed
+        result.message = `API found element but browser action failed: ${actionError instanceof Error ? actionError.message : 'Unknown error'}`;
+        result.success = false;
+      }
+    } else {
+      console.error("No active tab found for browser action");
+      result.message = "API found element but no active tab available for action";
+      result.success = false;
+    }
+  }
+
+  return result;
+}
+
+async function performVisionAction(
+  tabId: number,
+  action: "click" | "type" | "hover",
+  coordinates: { x: number; y: number },
+  text?: string
+) {
+  console.log(`Starting performVisionAction: ${action} at (${coordinates.x}, ${coordinates.y}) on tab ${tabId}`);
+  
+  try {
+    // Check if tab exists and is accessible
+    const tab = await chrome.tabs.get(tabId);
+    console.log("Tab details:", { url: tab.url, status: tab.status });
+
+    switch (action) {
+      case "click":
+        console.log("Performing content script click...");
+        
+        // Add delay to ensure popup has time to close
+        console.log("Waiting for popup to close...");
+        await delay(500); // Give popup time to close
+        
+        const clickResult = await chrome.tabs.sendMessage(tabId, {
+          type: "CLICK_AT_COORDINATES",
+          coordinates: { x: coordinates.x, y: coordinates.y }
+        });
+        if (!clickResult.success) {
+          throw new Error(`Click failed: ${clickResult.message}`);
+        }
+        console.log("Click successful:", clickResult.message);
+        break;
+        
+      case "type":
+        if (!text) throw new Error("Text is required for type action");
+        console.log("Performing content script type...");
+        const typeResult = await chrome.tabs.sendMessage(tabId, {
+          type: "TYPE_AT_COORDINATES",
+          x: coordinates.x,
+          y: coordinates.y,
+          text: text
+        });
+        if (!typeResult.success) {
+          throw new Error(`Type failed: ${typeResult.message}`);
+        }
+        console.log("Type successful:", typeResult.message);
+        break;
+        
+      case "hover":
+        console.log("Performing content script hover...");
+        
+        // Add delay to ensure popup has time to close
+        console.log("Waiting for popup to close...");
+        await delay(500);
+        
+        const hoverResult = await chrome.tabs.sendMessage(tabId, {
+          type: "HOVER_AT_COORDINATES",
+          coordinates: { x: coordinates.x, y: coordinates.y }
+        });
+        if (!hoverResult.success) {
+          throw new Error(`Hover failed: ${hoverResult.message}`);
+        }
+        console.log("Hover successful:", hoverResult.message);
+        break;
+    }
+
+    console.log("Action completed successfully");
+  } catch (error) {
+    console.error("Error in performVisionAction:", error);
+    throw error;
+  }
 }

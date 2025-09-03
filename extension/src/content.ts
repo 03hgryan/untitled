@@ -36,7 +36,296 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
     return true;
   }
+
+  // Handle viewport dimension requests for vision service
+  if (message.type === "GET_VIEWPORT") {
+    const viewport = {
+      width: window.innerWidth,
+      height: window.innerHeight
+    };
+    sendResponse(viewport);
+    return true;
+  }
+
+  // Handle coordinate-based clicks
+  if (message.type === "CLICK_AT_COORDINATES") {
+    const { x, y } = message.coordinates;
+    console.log(`🖱️ Content script: Attempting to click at page coordinates (${x}, ${y})`);
+    
+    try {
+      // Convert page coordinates to viewport coordinates
+      const viewportX = x - window.pageXOffset;
+      const viewportY = y - window.pageYOffset;
+      console.log(`🔄 Converted to viewport coordinates: (${viewportX}, ${viewportY})`);
+      
+      const element = document.elementFromPoint(viewportX, viewportY);
+      console.log("🎯 Element found at coordinates:", element);
+      
+      if (element) {
+        // Highlight element briefly for debugging
+        const htmlElement = element as HTMLElement;
+        const originalBorder = htmlElement.style.border;
+        htmlElement.style.border = '3px solid red';
+        setTimeout(() => {
+          htmlElement.style.border = originalBorder;
+        }, 1000);
+        
+        // Simulate complete mouse event sequence using viewport coordinates
+        const events = [
+          new MouseEvent('mousedown', {
+            view: window,
+            bubbles: true,
+            cancelable: true,
+            clientX: viewportX,
+            clientY: viewportY,
+            button: 0
+          }),
+          new MouseEvent('mouseup', {
+            view: window,
+            bubbles: true,
+            cancelable: true,
+            clientX: viewportX,
+            clientY: viewportY,
+            button: 0
+          }),
+          new MouseEvent('click', {
+            view: window,
+            bubbles: true,
+            cancelable: true,
+            clientX: viewportX,
+            clientY: viewportY,
+            button: 0
+          })
+        ];
+        
+        // Dispatch events with small delays
+        events.forEach((event, index) => {
+          setTimeout(() => {
+            element.dispatchEvent(event);
+            console.log(`✅ ${event.type} event dispatched`);
+          }, index * 20);
+        });
+        
+        // Also try double click after a longer delay
+        setTimeout(() => {
+          const dblClickEvent = new MouseEvent('dblclick', {
+            view: window,
+            bubbles: true,
+            cancelable: true,
+            clientX: viewportX,
+            clientY: viewportY,
+            button: 0
+          });
+          element.dispatchEvent(dblClickEvent);
+          console.log("✅ Double-click event dispatched");
+        }, 100);
+        
+        // Also try direct click method if element has one
+        setTimeout(() => {
+          const clickableElement = element as any;
+          if (typeof clickableElement.click === 'function') {
+            clickableElement.click();
+            console.log("✅ Direct .click() method called");
+          }
+        }, 150);
+        sendResponse({ success: true, message: `Clicked on ${element.tagName} ${element.className || element.id || ''}` });
+      } else {
+        console.log("❌ No element found at coordinates");
+        sendResponse({ success: false, message: "No element found at coordinates" });
+      }
+    } catch (error) {
+      console.error("💥 Error clicking at coordinates:", error);
+      sendResponse({ 
+        success: false, 
+        message: error instanceof Error ? error.message : "Unknown error" 
+      });
+    }
+    return true;
+  }
+
+  // Handle coordinate-based hover
+  if (message.type === "HOVER_AT_COORDINATES") {
+    const { x, y } = message.coordinates;
+    console.log(`🖱️ Content script: Attempting to hover at page coordinates (${x}, ${y})`);
+    
+    try {
+      // Convert page coordinates to viewport coordinates
+      const viewportX = x - window.pageXOffset;
+      const viewportY = y - window.pageYOffset;
+      console.log(`🔄 Converted to viewport coordinates: (${viewportX}, ${viewportY})`);
+      
+      const element = document.elementFromPoint(viewportX, viewportY);
+      console.log("🎯 Element found for hover:", element);
+      
+      if (element) {
+        // Highlight element to show hover effect
+        const htmlElement = element as HTMLElement;
+        const originalBg = htmlElement.style.backgroundColor;
+        const originalBorder = htmlElement.style.border;
+        
+        htmlElement.style.backgroundColor = 'yellow';
+        htmlElement.style.border = '2px dashed blue';
+        
+        // Create hover events using viewport coordinates
+        const mouseEnterEvent = new MouseEvent('mouseenter', {
+          view: window,
+          bubbles: true,
+          cancelable: true,
+          clientX: viewportX,
+          clientY: viewportY
+        });
+        
+        const mouseOverEvent = new MouseEvent('mouseover', {
+          view: window,
+          bubbles: true,
+          cancelable: true,
+          clientX: viewportX,
+          clientY: viewportY
+        });
+        
+        element.dispatchEvent(mouseEnterEvent);
+        element.dispatchEvent(mouseOverEvent);
+        
+        // Remove highlight after 2 seconds
+        setTimeout(() => {
+          htmlElement.style.backgroundColor = originalBg;
+          htmlElement.style.border = originalBorder;
+        }, 2000);
+        
+        console.log("✅ Hover events dispatched successfully");
+        sendResponse({ success: true, message: `Hovered over ${element.tagName} ${element.className || element.id || ''}` });
+      } else {
+        console.log("❌ No element found at coordinates for hover");
+        sendResponse({ success: false, message: "No element found at coordinates" });
+      }
+    } catch (error) {
+      console.error("💥 Error hovering at coordinates:", error);
+      sendResponse({ 
+        success: false, 
+        message: error instanceof Error ? error.message : "Unknown error" 
+      });
+    }
+    return true;
+  }
+
+  // Handle coordinate-based typing
+  if (message.type === "TYPE_AT_COORDINATES") {
+    const { x, y, text } = message;
+    console.log(`Content script: Attempting to type "${text}" at (${x}, ${y})`);
+    
+    try {
+      const element = document.elementFromPoint(x, y) as HTMLInputElement | HTMLTextAreaElement;
+      console.log("Element found for typing:", element);
+      
+      if (element && (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA')) {
+        // Focus the element first
+        element.focus();
+        
+        // Clear existing content and set new value
+        element.value = text;
+        
+        // Trigger input events
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+        element.dispatchEvent(new Event('change', { bubbles: true }));
+        
+        console.log("Text typed successfully");
+        sendResponse({ success: true, message: `Typed "${text}" in ${element.tagName}` });
+      } else {
+        sendResponse({ success: false, message: "No input element found at coordinates" });
+      }
+    } catch (error) {
+      console.error("Error typing at coordinates:", error);
+      sendResponse({ 
+        success: false, 
+        message: error instanceof Error ? error.message : "Unknown error" 
+      });
+    }
+    return true;
+  }
+
+  // Handle click coordinate capture
+  if (message.type === "START_CLICK_CAPTURE") {
+    console.log("🎧 Content script: Starting click capture");
+    startClickCapture();
+    sendResponse({ success: true });
+    return true;
+  }
+
+  if (message.type === "STOP_CLICK_CAPTURE") {
+    console.log("⏹️ Content script: Stopping click capture");
+    stopClickCapture();
+    sendResponse({ success: true });
+    return true;
+  }
 });
+
+// Click capture functionality
+let isCapturingClicks = false;
+let clickCaptureListener: ((event: MouseEvent) => void) | null = null;
+
+function startClickCapture() {
+  if (isCapturingClicks) return;
+  
+  isCapturingClicks = true;
+  
+  clickCaptureListener = (event: MouseEvent) => {
+    // Prevent the actual click from happening
+    event.preventDefault();
+    event.stopPropagation();
+    
+    // Use page coordinates (includes scroll offset)
+    const x = event.pageX;
+    const y = event.pageY;
+    const target = event.target as HTMLElement;
+    
+    console.log(`📍 Captured click at page coordinates (${x}, ${y}) on`, target);
+    
+    // Send coordinates back to extension
+    chrome.runtime.sendMessage({
+      type: "CLICK_CAPTURED",
+      x: x,
+      y: y,
+      element: `${target.tagName}${target.className ? '.' + target.className : ''}${target.id ? '#' + target.id : ''}`
+    });
+    
+    // Visual feedback
+    const htmlElement = target as HTMLElement;
+    const originalBorder = htmlElement.style.border;
+    htmlElement.style.border = '3px solid orange';
+    setTimeout(() => {
+      htmlElement.style.border = originalBorder;
+    }, 1000);
+    
+    // Stop capturing after first click
+    stopClickCapture();
+    
+    // Notify extension that capture stopped
+    chrome.runtime.sendMessage({
+      type: "CLICK_CAPTURE_STOPPED"
+    });
+  };
+  
+  // Add listener with high priority
+  document.addEventListener('click', clickCaptureListener, true);
+  
+  // Visual indication that we're capturing
+  document.body.style.cursor = 'crosshair';
+  
+  console.log("✅ Click capture started - cursor changed to crosshair");
+}
+
+function stopClickCapture() {
+  if (!isCapturingClicks || !clickCaptureListener) return;
+  
+  isCapturingClicks = false;
+  document.removeEventListener('click', clickCaptureListener, true);
+  clickCaptureListener = null;
+  
+  // Restore normal cursor
+  document.body.style.cursor = '';
+  
+  console.log("⏹️ Click capture stopped - cursor restored");
+}
 
 // NEW: Replay single interaction
 async function replaySingleInteraction(interaction: Interaction) {
@@ -133,41 +422,6 @@ async function replayInteraction(interaction: Interaction) {
   }
 }
 
-function checkIfOpensNewTab(element: Element): boolean {
-  // Check for target="_blank"
-  if (element.getAttribute("target") === "_blank") return true;
-
-  // Check for links that might open new tabs
-  if (element.tagName === "A") {
-    const href = (element as HTMLAnchorElement).href;
-    return !!(href && href !== window.location.href);
-  }
-
-  return false;
-}
-
-async function waitForPossibleNavigation(timeout = 3000) {
-  return new Promise<void>((resolve) => {
-    const originalUrl = window.location.href;
-    const startTime = Date.now();
-
-    const checkNavigation = () => {
-      if (window.location.href !== originalUrl || Date.now() - startTime > timeout) {
-        resolve();
-      } else {
-        setTimeout(checkNavigation, 100);
-      }
-    };
-
-    setTimeout(checkNavigation, 100);
-  });
-}
-
-// function getSelectorFromElement(element: Element): string {
-//   // Implement your logic to generate a unique selector for the element
-//   return element.tagName.toLowerCase();
-// }
-
 function waitForElement(selector: string, timeout = 5000): Promise<Element | null> {
   return new Promise((resolve) => {
     const element = document.querySelector(selector);
@@ -255,7 +509,7 @@ chrome.storage.local.get("isRecording", (data) => {
   isRecording = data.isRecording;
 });
 
-chrome.storage.onChanged.addListener((changes, namespace) => {
+chrome.storage.onChanged.addListener((changes) => {
   if (changes.isRecording) {
     isRecording = changes.isRecording.newValue;
   }
@@ -265,45 +519,11 @@ chrome.storage.local.get("isSelecting", (data) => {
   isSelecting = data.isSelecting;
 });
 
-chrome.storage.onChanged.addListener((changes, namespace) => {
+chrome.storage.onChanged.addListener((changes) => {
   if (changes.isSelecting) {
     isSelecting = changes.isSelecting.newValue;
   }
 });
-
-async function typeText(element: HTMLInputElement, text: string) {
-  for (const char of text) {
-    element.value += char;
-    element.dispatchEvent(new Event("input", { bubbles: true }));
-    await delay(50); // Small delay between keystrokes
-  }
-}
-
-function getSelector(elm: HTMLElement): string {
-  // Prefer ID if available
-  if (elm.id) return `#${elm.id}`;
-
-  // For form elements, try name attribute
-  if (elm.getAttribute("name")) {
-    return `[name="${elm.getAttribute("name")}"]`;
-  }
-
-  // Handle body tag
-  if (elm.tagName === "BODY") return "BODY";
-
-  const parent = elm.parentElement;
-  if (!parent) return elm.tagName;
-
-  const siblings = Array.from(parent.children);
-  const sameTagSiblings = siblings.filter((e) => e.tagName === elm.tagName);
-  const index = sameTagSiblings.indexOf(elm);
-
-  if (sameTagSiblings.length > 1) {
-    return `${getSelector(parent)} > ${elm.tagName}:nth-of-type(${index + 1})`;
-  } else {
-    return `${getSelector(parent)} > ${elm.tagName}`;
-  }
-}
 
 function getDescription(elm: HTMLElement): string {
   // Try different ways to get meaningful description
