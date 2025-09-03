@@ -6,6 +6,7 @@ interface Interaction {
   description: string;
   type?: "click" | "input" | "radio";
   value?: string;
+  element?: string;
   timestamp?: number;
 }
 

@@ -1,11 +1,14 @@
 // Content script - handles recording and replaying interactions
 
+import { getSelectorUpdated } from "./selector";
+
 interface Interaction {
   url: string;
   selector: string;
   description: string;
   type?: "click" | "input" | "radio";
   value?: string;
+  element?: string;
   timestamp?: number;
 }
 
@@ -68,6 +71,7 @@ async function replayInteractions(interactions: Interaction[]) {
 }
 
 async function replayInteraction(interaction: Interaction) {
+  console.log("Element to replay:", interaction.element);
   const element = await waitForElement(interaction.selector);
 
   if (!element) {
@@ -86,8 +90,8 @@ async function replayInteraction(interaction: Interaction) {
       // Click the element
       (element as HTMLElement).click();
 
-      console.log("Clicked description:", interaction.description);
-      console.log("Clicked selector:", interaction.selector);
+      // console.log("Clicked description:", interaction.description);
+      // console.log("Clicked selector:", interaction.selector);
       break;
 
     case "input":
@@ -169,11 +173,11 @@ function waitForElement(selector: string, timeout = 5000): Promise<Element | nul
     const element = document.querySelector(selector);
     if (element) {
       // console.log passed selector
-      console.log("Element to replay:", selector);
+      console.log("Element selector to replay:", selector);
       // console.log element
       console.log("Element found:", element);
       // console.log found element selector
-      console.log("Found element selector:", getSelectorFromElementFound(element));
+      console.log("Found element selector:", getSelectorUpdated(element));
       resolve(element);
       return;
     }
@@ -217,9 +221,10 @@ function handleClick(event: MouseEvent) {
 
   const interaction: Interaction = {
     url: window.location.href,
-    selector: getSelector(target),
+    selector: getSelectorUpdated(target),
     description: `Clicked on ${getDescription(target)}`,
     type: "click",
+    element: target.toString(),
     timestamp: Date.now(),
   };
 
@@ -275,33 +280,6 @@ async function typeText(element: HTMLInputElement, text: string) {
 }
 
 function getSelector(elm: HTMLElement): string {
-  // Prefer ID if available
-  if (elm.id) return `#${elm.id}`;
-
-  // For form elements, try name attribute
-  if (elm.getAttribute("name")) {
-    return `[name="${elm.getAttribute("name")}"]`;
-  }
-
-  // Handle body tag
-  if (elm.tagName === "BODY") return "BODY";
-
-  const parent = elm.parentElement;
-  if (!parent) return elm.tagName;
-
-  const siblings = Array.from(parent.children);
-  const sameTagSiblings = siblings.filter((e) => e.tagName === elm.tagName);
-  const index = sameTagSiblings.indexOf(elm);
-
-  if (sameTagSiblings.length > 1) {
-    return `${getSelector(parent)} > ${elm.tagName}:nth-of-type(${index + 1})`;
-  } else {
-    return `${getSelector(parent)} > ${elm.tagName}`;
-  }
-}
-
-function getSelectorFromElementFound(elm: any) {
-  console.log("Generating selector for found element:", elm);
   // Prefer ID if available
   if (elm.id) return `#${elm.id}`;
 

@@ -23,6 +23,7 @@
 
   // Also update the storage structure to include initialUrl
   let initialUrlGot: string = "";
+
   async function startRecording() {
     try {
       // Store the initial URL when recording starts
