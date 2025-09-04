@@ -5,6 +5,10 @@
   let textDJ = "";
 
   async function handleSubmit() {
+    if (text.trim() === "") {
+      alert("Please enter some text.");
+      return;
+    }
     try {
       const response = await fetch("http://localhost:3000/api/post", {
         method: "POST",
@@ -120,6 +124,10 @@
   }
 
   async function handleDJSubmit() {
+    if (textDJ.trim() === "") {
+      alert("Please enter some text.");
+      return;
+    }
     try {
       const response = await fetch("http://localhost:8000/api/users/", {
         method: "POST",

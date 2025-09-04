@@ -87,6 +87,19 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
       });
     return true; // Keep message channel open for async response
   }
+
+  if (message.type === "TEXT_REQUEST") {
+    console.log("Text request received:", message);
+    handleTextRequest(message)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("Text request failed:", error);
+      });
+    return true; // Keep message channel open for async response
+  }
 });
 
 async function handleReplay(data: { interactions: Interaction[]; initialUrl: string }) {
@@ -321,6 +334,14 @@ interface VisionApiRequest {
   actionType?: "click" | "type" | "hover";
 }
 
+// Text request handlers
+interface TextRequest {
+  type: "TEXT_REQUEST";
+  operation: "analyze" | "plan" | "plan-enhanced" | "get-requests";
+  userRequest: string;
+  additionalInfo?: { [key: string]: string };
+}
+
 async function handleVisionApiRequest(message: VisionApiRequest) {
   const { operation, targetDescription, text, actionType } = message;
   
@@ -518,6 +539,113 @@ async function performVisionAction(
     console.log("Action completed successfully");
   } catch (error) {
     console.error("Error in performVisionAction:", error);
+    throw error;
+  }
+}
+
+// Text request handler
+async function handleTextRequest(message: TextRequest) {
+  const { operation, userRequest, additionalInfo } = message;
+  
+  try {
+    console.log(`Handling ${operation} text request: ${userRequest}`);
+    
+    let endpoint: string;
+    let payload: any;
+    
+    switch (operation) {
+      case "analyze":
+        endpoint = "http://localhost:8000/api/automation/analyze/";
+        payload = { 
+          user_request: userRequest,
+          additional_info: additionalInfo || {}
+        };
+        break;
+      case "plan":
+        endpoint = "http://localhost:8000/api/automation/plan/";
+        payload = { user_request: userRequest };
+        break;
+      case "plan-enhanced":
+        endpoint = "http://localhost:8000/api/automation/plan-enhanced/";
+        payload = { 
+          user_request: userRequest,
+          additional_info: additionalInfo || {}
+        };
+        break;
+      case "get-requests":
+        endpoint = "http://localhost:8000/api/automation/requests/";
+        const getResponse = await fetch(endpoint, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+          }
+        });
+        
+        if (!getResponse.ok) {
+          throw new Error(`API request failed: ${getResponse.status} ${getResponse.statusText}`);
+        }
+        
+        const getResult = await getResponse.json();
+        console.log(`Get requests completed successfully`);
+        return getResult;
+      default:
+        throw new Error(`Unknown text request operation: ${operation}`);
+    }
+    
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload)
+    });
+    
+    if (!response.ok) {
+      throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+    }
+    
+    const result = await response.json();
+    console.log(`Text request ${operation} completed successfully`);
+    
+    // Save result to storage for popup to access
+    try {
+      if (operation === 'analyze') {
+        const currentRequest = await chrome.storage.local.get(['currentRequest']);
+        const updatedRequest = {
+          ...(currentRequest.currentRequest || {}),
+          text: userRequest,
+          missingInfo: result.needs_more_info ? result : null,
+          timestamp: Date.now()
+        };
+        
+        await chrome.storage.local.set({
+          currentRequest: updatedRequest,
+          requestState: result.needs_more_info ? 
+            { status: 'needs_info', timestamp: Date.now() } : 
+            { status: 'completed', timestamp: Date.now() }
+        });
+      } else if (operation === 'plan-enhanced') {
+        const currentRequest = await chrome.storage.local.get(['currentRequest']);
+        const updatedRequest = {
+          ...(currentRequest.currentRequest || {}),
+          automationSteps: result.steps || [],
+          showSteps: true,
+          missingInfo: null,
+          timestamp: Date.now()
+        };
+        
+        await chrome.storage.local.set({
+          currentRequest: updatedRequest,
+          requestState: { status: 'ready', timestamp: Date.now() }
+        });
+      }
+    } catch (storageError) {
+      console.error('Error saving to storage:', storageError);
+    }
+    
+    return result;
+  } catch (error) {
+    console.error("Text request failed:", error);
     throw error;
   }
 }

@@ -7,7 +7,7 @@
   import TestPage from "./routes/test/+page.svelte";
 
   const routes = {
-    "/": VisionPage,
+    "/": AppPage,
     "/archieve": ArchivePage,
     "/app": AppPage,
     "/vision": VisionPage,
