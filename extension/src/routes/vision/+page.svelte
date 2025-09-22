@@ -10,7 +10,14 @@
   let lastFoundCoordinates: {x: number, y: number} | null = null;
 
   // Load saved state on mount
-  onMount(() => {
+  onMount(async () => {
+    // Save current route for persistence
+    try {
+      await chrome.storage.local.set({ lastVisitedRoute: '/vision' });
+    } catch (error) {
+      console.error("Error saving route:", error);
+    }
+
     if (chrome.storage) {
       chrome.storage.local.get(["visionTargetDescription", "visionTextInput", "visionLastResult", "visionResultType"], (data) => {
         if (data.visionTargetDescription) {
@@ -200,6 +207,30 @@
     }
   }
 
+  // Test full page screenshot capture
+  async function testFullPageCapture() {
+    isLoading = true;
+    showResult("Capturing full page screenshot - this may take a moment...", "info");
+    
+    try {
+      // Test the full page capture by finding an element
+      const result = await visionService.findElement(targetDescription || "any button");
+      
+      if (result.found && result.coordinates) {
+        showResult(
+          `Full page capture successful! Found element at (${result.coordinates.x}, ${result.coordinates.y}) - Full page analyzed`,
+          "success"
+        );
+      } else {
+        showResult("Full page captured but element not found. Screenshot analysis completed.", "info");
+      }
+    } catch (error) {
+      showResult(`Full page capture error: ${error instanceof Error ? error.message : 'Unknown error'}`, "error");
+    } finally {
+      isLoading = false;
+    }
+  }
+
   // Test click at last found coordinates
   async function testClickAtFound() {
     if (!lastFoundCoordinates) {
@@ -268,12 +299,16 @@
   </div>
 
   <div class="test-section">
-    <button style="color: red; border-color: red;" on:click={testClick} disabled={isLoading}>
+    <button style="color: blue; border-color: blue;" on:click={testFullPageCapture} disabled={isLoading}>
+      {isLoading ? "Capturing..." : "📸 Test Full Page Capture"}
+    </button>
+    
+    <button style="color: red; border-color: red; margin-top: 5px;" on:click={testClick} disabled={isLoading}>
       {isLoading ? "Testing..." : "🧪 Test Click (500,400)"}
     </button>
     
     {#if lastFoundCoordinates}
-      <button style="color: orange; border-color: orange; margin-left: 10px;" on:click={testClickAtFound} disabled={isLoading}>
+      <button style="color: orange; border-color: orange; margin-top: 5px;" on:click={testClickAtFound} disabled={isLoading}>
         {isLoading ? "Testing..." : `🎯 Click Found (${lastFoundCoordinates.x},${lastFoundCoordinates.y})`}
       </button>
     {/if}
@@ -443,5 +478,8 @@
     border: 1px dashed #ccc;
     border-radius: 4px;
     text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
 </style>

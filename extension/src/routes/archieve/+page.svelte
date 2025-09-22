@@ -12,7 +12,14 @@
   let interactions: Interaction[] = [];
   let replayedInteractions: Interaction[] = [];
 
-  onMount(() => {
+  onMount(async () => {
+    // Save current route for persistence
+    try {
+      await chrome.storage.local.set({ lastVisitedRoute: '/archieve' });
+    } catch (error) {
+      console.error("Error saving route:", error);
+    }
+
     if (chrome.storage) {
       chrome.storage.local.get(["isRecording", "interactions"], (data) => {
         isRecording = data.isRecording;

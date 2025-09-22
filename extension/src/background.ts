@@ -1,95 +1,19 @@
-// Background script - Fixed version
+/**
+ * Background Script - Clean architecture with factored configuration
+ *
+ * This is the main entry point for the Chrome extension background script.
+ * Configuration is factored out to background/config.ts for better organization.
+ * All functionality remains in this file for Chrome extension compatibility.
+ */
 
-interface Interaction {
-  url: string;
-  selector: string;
-  description: string;
-  type?: "click" | "input" | "radio";
-  value?: string;
-  element?: string;
-  timestamp?: number;
-}
+// Import only the configuration to keep it organized
+import { API_CONFIG, CHROME_CONFIG, STORAGE_KEYS } from "./background/config";
 
-interface ReplayMessage {
-  type: "replay";
-  data: {
-    interactions: Interaction[];
-    initialUrl: string;
-  };
-}
-
-chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
-  if (message.type === "ping") {
-    console.log("Background script received ping");
-    sendResponse({ status: "pong", timestamp: Date.now() });
-    return true;
-  }
-  
-  // Forward messages from content script to popup
-  if (message.type === "CLICK_CAPTURED" || message.type === "CLICK_CAPTURE_STOPPED") {
-    console.log("Background: Forwarding message to popup:", message);
-    
-    // Store in background script state for popup to retrieve
-    if (message.type === "CLICK_CAPTURED") {
-      // Store the captured coordinates
-      chrome.storage.local.set({
-        testClickCoordinates: { x: message.x, y: message.y },
-        testLastCapturedElement: message.element
-      });
-    }
-    
-    if (message.type === "CLICK_CAPTURE_STOPPED") {
-      chrome.storage.local.set({ testIsListening: false });
-    }
-    
-    sendResponse({ success: true });
-    return true;
-  }
-  if (message.type === "replay") {
-    console.log("Received replay message:", message.data);
-    handleReplay(message.data)
-      .then((result) => {
-        sendResponse({ status: "completed", result });
-        console.log("Replay completed:", message.data);
-      })
-      .catch((error) => {
-        sendResponse({ status: "error", error: error.message });
-        console.error("Error handling replay:", error);
-      });
-    return true; // Keep message channel open for async response
-  }
-  if (message.type === "select") {
-    console.log("Element selected:", message.data);
-    // Handle the selected element as needed
-    return true;
-  }
-  if (message.type === "VISION_ACTION") {
-    console.log("Vision action requested:", message);
-    handleVisionAction(message)
-      .then((result) => {
-        sendResponse({ success: true, result });
-      })
-      .catch((error) => {
-        sendResponse({ success: false, error: error.message });
-        console.error("Vision action failed:", error);
-      });
-    return true; // Keep message channel open for async response
-  }
-  if (message.type === "VISION_API_REQUEST") {
-    console.log("Vision API request:", message);
-    handleVisionApiRequest(message)
-      .then((result) => {
-        sendResponse({ success: true, result });
-      })
-      .catch((error) => {
-        sendResponse({ success: false, error: error.message });
-        console.error("Vision API request failed:", error);
-      });
-    return true; // Keep message channel open for async response
-  }
+// Message handler with all functionality inline for Chrome extension compatibility
+chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
+  console.log(`📨 Message received:`, message.type);
 
   if (message.type === "TEXT_REQUEST") {
-    console.log("Text request received:", message);
     handleTextRequest(message)
       .then((result) => {
         sendResponse({ success: true, result });
@@ -98,348 +22,70 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
         sendResponse({ success: false, error: error.message });
         console.error("Text request failed:", error);
       });
-    return true; // Keep message channel open for async response
+    return true;
+  } else if (message.type === "CAPTURE_SCREENSHOT") {
+    captureFullPageScreenshot()
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("Screenshot capture failed:", error);
+      });
+    return true;
+  } else if (message.type === "AUTO_NAVIGATE") {
+    handleAutoNavigation(message.url)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("Auto navigation failed:", error);
+      });
+    return true;
+  } else if (message.type === "AUTO_CLICK") {
+    handleAutoClick(message)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("Auto click failed:", error);
+      });
+    return true;
+  } else if (message.type === "PREVIEW_CLICK") {
+    handlePreviewClick(message)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("Preview click failed:", error);
+      });
+    return true;
+  } else if (message.type === "USER_TEXT_REQUEST") {
+    handleUserTextRequest(message)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("User text request failed:", error);
+      });
+    return true;
   }
 });
 
-async function handleReplay(data: { interactions: Interaction[]; initialUrl: string }) {
-  console.log("Handling replay for:", data);
-  const { interactions, initialUrl } = data;
+// API Service functionality
+async function handleUserTextRequest(message: any) {
+  const { text } = message;
+  const endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.GEMINI_ANALYZE;
+  console.log("Sending user text request to endpoint:", endpoint, "with text:", text);
 
-  if (!interactions || interactions.length === 0) {
-    throw new Error("No interactions to replay");
-  }
-
-  try {
-    // Get current active tab
-    let currentTab = await getCurrentActiveTab();
-    let currentTabId = currentTab.id!;
-    console.log("Current active tab:", currentTab);
-
-    // Navigate to initial URL if different from current
-    if (currentTab.url !== initialUrl) {
-      console.log(`Navigating to initial URL: ${initialUrl}`);
-      await chrome.tabs.update(currentTabId, { url: initialUrl });
-      await waitForTabLoad(currentTabId);
-    }
-
-    // Start replay with improved tab tracking
-    const response = await replayWithSmartTabTracking(currentTabId, interactions);
-
-    console.log("Replay completed:", response);
-    return response;
-  } catch (error) {
-    console.error("Error in replay:", error);
-    throw error;
-  }
-}
-
-async function replayWithSmartTabTracking(initialTabId: number, interactions: Interaction[]) {
-  let currentTabId: number = initialTabId;
-
-  // Process interactions one by one with tab tracking
-  for (let i = 0; i < interactions.length; i++) {
-    const interaction = interactions[i];
-    console.log(`Processing interaction ${i + 1}/${interactions.length}:`, interaction);
-
-    try {
-      // Check if we need to switch to a different tab based on URL
-      if (interaction.url) {
-        const targetTab = await findTabByUrl(interaction.url);
-        if (targetTab && targetTab.id !== currentTabId) {
-          console.log(`Switching to tab ${targetTab.id} for URL: ${interaction.url}`);
-          if (targetTab.id) {
-            currentTabId = targetTab.id;
-          } else {
-            throw new Error(`Target tab not found for URL: ${interaction.url}`);
-          }
-          await chrome.tabs.update(currentTabId, { active: true });
-          await delay(500); // Wait for tab to become active
-        }
-      }
-
-      // Send single interaction to the correct tab
-      const response = await chrome.tabs.sendMessage(currentTabId, {
-        type: "replaySingleInteraction",
-        interaction: interaction,
-      });
-
-      if (!response.success) {
-        console.error(`Failed to replay interaction ${i + 1}:`, response.error);
-        // Continue with next interaction
-      }
-
-      // Check if this interaction might have opened a new tab
-      if (interaction.type === "click") {
-        await handlePotentialNewTab(interaction);
-        // Update current tab to the newly active one
-        const activeTab = await getCurrentActiveTab();
-        currentTabId = activeTab.id!;
-      }
-
-      // Wait between interactions
-      await delay(800);
-    } catch (error) {
-      console.error(`Error processing interaction ${i + 1}:`, error);
-      // Continue with next interaction
-    }
-  }
-
-  return { success: true, message: "Replay completed" };
-}
-
-async function findTabByUrl(targetUrl: string) {
-  const tabs = await chrome.tabs.query({});
-
-  // First try exact match
-  let matchingTab = tabs.find((tab) => tab.url === targetUrl);
-
-  // If no exact match, try to match by origin and pathname
-  if (!matchingTab) {
-    try {
-      const targetUrlObj = new URL(targetUrl);
-      matchingTab = tabs.find((tab) => {
-        if (!tab.url) return false;
-        try {
-          const tabUrlObj = new URL(tab.url);
-          return tabUrlObj.origin === targetUrlObj.origin && tabUrlObj.pathname === targetUrlObj.pathname;
-        } catch {
-          return false;
-        }
-      });
-    } catch {
-      // Invalid URL, continue
-    }
-  }
-
-  return matchingTab;
-}
-
-async function handlePotentialNewTab(interaction: Interaction) {
-  // Wait a bit for potential new tab to open
-  await delay(1000);
-
-  // Check if a new tab was opened
-  const tabs = await chrome.tabs.query({});
-  const newTab = tabs.find((tab) => tab.active && tab.url && tab.url !== interaction.url);
-
-  if (newTab) {
-    console.log("New tab detected:", newTab);
-    // Wait for the new tab to fully load
-    await waitForTabLoad(newTab.id!);
-  }
-}
-
-async function getCurrentActiveTab() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  return tab;
-}
-
-function waitForTabLoad(tabId: number): Promise<void> {
-  return new Promise((resolve) => {
-    chrome.tabs.get(tabId, (tab) => {
-      if (tab.status === "complete") {
-        setTimeout(resolve, 500); // Small delay for DOM
-        return;
-      }
-
-      const listener = (updatedTabId: number, changeInfo: any) => {
-        if (updatedTabId === tabId && changeInfo.status === "complete") {
-          chrome.tabs.onUpdated.removeListener(listener);
-          setTimeout(resolve, 500);
-        }
-      };
-
-      chrome.tabs.onUpdated.addListener(listener);
-
-      // Fallback timeout
-      setTimeout(() => {
-        chrome.tabs.onUpdated.removeListener(listener);
-        resolve();
-      }, 10000);
-    });
-  });
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-// Vision-based automation handlers
-interface VisionActionMessage {
-  type: "VISION_ACTION";
-  action: "click" | "type" | "hover";
-  coordinates: { x: number; y: number };
-  text?: string;
-  tabId: number;
-}
-
-async function handleVisionAction(message: VisionActionMessage) {
-  const { action, coordinates, text, tabId } = message;
-  
-  try {
-    console.log(`Performing ${action} action via content script`);
-    
-    // Add delay to ensure popup has time to close
-    console.log("Waiting for popup to close...");
-    await delay(500);
-    
-    let result;
-    switch (action) {
-      case "click":
-        result = await chrome.tabs.sendMessage(tabId, {
-          type: "CLICK_AT_COORDINATES",
-          coordinates: { x: coordinates.x, y: coordinates.y }
-        });
-        break;
-      case "type":
-        if (!text) {
-          throw new Error("Text is required for type action");
-        }
-        result = await chrome.tabs.sendMessage(tabId, {
-          type: "TYPE_AT_COORDINATES",
-          x: coordinates.x,
-          y: coordinates.y,
-          text: text
-        });
-        break;
-      case "hover":
-        result = await chrome.tabs.sendMessage(tabId, {
-          type: "HOVER_AT_COORDINATES",
-          coordinates: { x: coordinates.x, y: coordinates.y }
-        });
-        break;
-      default:
-        throw new Error(`Unknown action: ${action}`);
-    }
-    
-    if (!result.success) {
-      throw new Error(result.message);
-    }
-    
-    return { success: true, message: `${action} performed successfully: ${result.message}` };
-  } catch (error) {
-    console.error(`Vision action ${action} failed:`, error);
-    throw error;
-  }
-}
-
-
-// Vision API handlers
-interface VisionApiRequest {
-  type: "VISION_API_REQUEST";
-  operation: "analyze" | "execute";
-  targetDescription: string;
-  text?: string;
-  actionType?: "click" | "type" | "hover";
-}
-
-// Text request handlers
-interface TextRequest {
-  type: "TEXT_REQUEST";
-  operation: "analyze" | "plan" | "plan-enhanced" | "get-requests";
-  userRequest: string;
-  additionalInfo?: { [key: string]: string };
-}
-
-async function handleVisionApiRequest(message: VisionApiRequest) {
-  const { operation, targetDescription, text, actionType } = message;
-  
-  try {
-    // Get current active tab
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id) {
-      throw new Error('No active tab found');
-    }
-
-    // Capture screenshot and get viewport
-    const { screenshot, viewport } = await captureScreenshotAndViewport(tab.id);
-
-    if (operation === "analyze") {
-      return await analyzeScreenshot(screenshot, targetDescription, viewport);
-    } else if (operation === "execute" && actionType) {
-      return await executeVisionStep(screenshot, targetDescription, viewport, actionType, text);
-    } else {
-      throw new Error("Invalid operation or missing parameters");
-    }
-  } catch (error) {
-    console.error("Vision API request failed:", error);
-    throw error;
-  }
-}
-
-async function captureScreenshotAndViewport(tabId: number) {
-  // Get viewport dimensions from content script
-  const viewport = await chrome.tabs.sendMessage(tabId, { type: 'GET_VIEWPORT' });
-  
-  // Capture screenshot
-  const screenshot = await new Promise<string>((resolve, reject) => {
-    chrome.tabs.captureVisibleTab({
-      format: 'png',
-      quality: 100
-    }, (dataUrl) => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-      } else {
-        resolve(dataUrl);
-      }
-    });
-  });
-
-  // Convert data URL to base64 (remove data:image/png;base64, prefix)
-  const base64 = screenshot.split(',')[1];
-
-  return {
-    screenshot: base64,
-    viewport: viewport || { width: 1920, height: 1080 }
-  };
-}
-
-async function analyzeScreenshot(screenshot: string, targetDescription: string, viewport: { width: number; height: number }) {
-  const payload = {
-    screenshot_base64: screenshot,
-    target_description: targetDescription,
-    viewport_width: viewport.width,
-    viewport_height: viewport.height
-  };
-
-  const response = await fetch('http://localhost:8000/api/automation/analyze-screenshot/', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload)
-  });
-
-  if (!response.ok) {
-    throw new Error(`API request failed: ${response.status} ${response.statusText}`);
-  }
-
-  return await response.json();
-}
-
-async function executeVisionStep(
-  screenshot: string, 
-  targetDescription: string, 
-  viewport: { width: number; height: number },
-  actionType: "click" | "type" | "hover",
-  text?: string
-) {
-  const payload = {
-    step_type: actionType,
-    target_description: targetDescription,
-    screenshot_base64: screenshot,
-    viewport_width: viewport.width,
-    viewport_height: viewport.height,
-    text
-  };
-
-  const response = await fetch('http://localhost:8000/api/automation/execute-step/', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload)
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
   });
 
   if (!response.ok) {
@@ -447,205 +93,454 @@ async function executeVisionStep(
   }
 
   const result = await response.json();
-
-  // If we got coordinates, perform the actual browser action
-  if (result.success && result.coordinates) {
-    console.log("API returned coordinates, performing browser action...", result.coordinates);
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id) {
-      try {
-        await performVisionAction(tab.id, actionType, result.coordinates, text);
-        console.log("Browser action completed successfully");
-      } catch (actionError) {
-        console.error("Failed to perform browser action:", actionError);
-        // Still return the API result, but note the action failed
-        result.message = `API found element but browser action failed: ${actionError instanceof Error ? actionError.message : 'Unknown error'}`;
-        result.success = false;
-      }
-    } else {
-      console.error("No active tab found for browser action");
-      result.message = "API found element but no active tab available for action";
-      result.success = false;
-    }
-  }
-
+  console.log(`Text request analyze completed successfully`);
   return result;
 }
 
-async function performVisionAction(
-  tabId: number,
-  action: "click" | "type" | "hover",
-  coordinates: { x: number; y: number },
-  text?: string
-) {
-  console.log(`Starting performVisionAction: ${action} at (${coordinates.x}, ${coordinates.y}) on tab ${tabId}`);
-  
-  try {
-    // Check if tab exists and is accessible
-    const tab = await chrome.tabs.get(tabId);
-    console.log("Tab details:", { url: tab.url, status: tab.status });
+async function handleTextRequest(message: any) {
+  console.log("Handling text request:", message);
+  const { operation, userRequest, additionalInfo, requestId } = message;
 
-    switch (action) {
-      case "click":
-        console.log("Performing content script click...");
-        
-        // Add delay to ensure popup has time to close
-        console.log("Waiting for popup to close...");
-        await delay(500); // Give popup time to close
-        
-        const clickResult = await chrome.tabs.sendMessage(tabId, {
-          type: "CLICK_AT_COORDINATES",
-          coordinates: { x: coordinates.x, y: coordinates.y }
-        });
-        if (!clickResult.success) {
-          throw new Error(`Click failed: ${clickResult.message}`);
-        }
-        console.log("Click successful:", clickResult.message);
-        break;
-        
-      case "type":
-        if (!text) throw new Error("Text is required for type action");
-        console.log("Performing content script type...");
-        const typeResult = await chrome.tabs.sendMessage(tabId, {
-          type: "TYPE_AT_COORDINATES",
-          x: coordinates.x,
-          y: coordinates.y,
-          text: text
-        });
-        if (!typeResult.success) {
-          throw new Error(`Type failed: ${typeResult.message}`);
-        }
-        console.log("Type successful:", typeResult.message);
-        break;
-        
-      case "hover":
-        console.log("Performing content script hover...");
-        
-        // Add delay to ensure popup has time to close
-        console.log("Waiting for popup to close...");
-        await delay(500);
-        
-        const hoverResult = await chrome.tabs.sendMessage(tabId, {
-          type: "HOVER_AT_COORDINATES",
-          coordinates: { x: coordinates.x, y: coordinates.y }
-        });
-        if (!hoverResult.success) {
-          throw new Error(`Hover failed: ${hoverResult.message}`);
-        }
-        console.log("Hover successful:", hoverResult.message);
-        break;
-    }
+  let endpoint = "";
+  let payload: any = {};
 
-    console.log("Action completed successfully");
-  } catch (error) {
-    console.error("Error in performVisionAction:", error);
-    throw error;
-  }
-}
-
-// Text request handler
-async function handleTextRequest(message: TextRequest) {
-  const { operation, userRequest, additionalInfo } = message;
-  
-  try {
-    console.log(`Handling ${operation} text request: ${userRequest}`);
-    
-    let endpoint: string;
-    let payload: any;
-    
-    switch (operation) {
-      case "analyze":
-        endpoint = "http://localhost:8000/api/automation/analyze/";
-        payload = { 
-          user_request: userRequest,
-          additional_info: additionalInfo || {}
-        };
-        break;
-      case "plan":
-        endpoint = "http://localhost:8000/api/automation/plan/";
-        payload = { user_request: userRequest };
-        break;
-      case "plan-enhanced":
-        endpoint = "http://localhost:8000/api/automation/plan-enhanced/";
-        payload = { 
-          user_request: userRequest,
-          additional_info: additionalInfo || {}
-        };
-        break;
-      case "get-requests":
-        endpoint = "http://localhost:8000/api/automation/requests/";
-        const getResponse = await fetch(endpoint, {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-          }
-        });
-        
-        if (!getResponse.ok) {
-          throw new Error(`API request failed: ${getResponse.status} ${getResponse.statusText}`);
-        }
-        
-        const getResult = await getResponse.json();
-        console.log(`Get requests completed successfully`);
-        return getResult;
-      default:
-        throw new Error(`Unknown text request operation: ${operation}`);
-    }
-    
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload)
-    });
-    
-    if (!response.ok) {
-      throw new Error(`API request failed: ${response.status} ${response.statusText}`);
-    }
-    
-    const result = await response.json();
-    console.log(`Text request ${operation} completed successfully`);
-    
-    // Save result to storage for popup to access
-    try {
-      if (operation === 'analyze') {
-        const currentRequest = await chrome.storage.local.get(['currentRequest']);
-        const updatedRequest = {
-          ...(currentRequest.currentRequest || {}),
-          text: userRequest,
-          missingInfo: result.needs_more_info ? result : null,
-          timestamp: Date.now()
-        };
-        
-        await chrome.storage.local.set({
-          currentRequest: updatedRequest,
-          requestState: result.needs_more_info ? 
-            { status: 'needs_info', timestamp: Date.now() } : 
-            { status: 'completed', timestamp: Date.now() }
-        });
-      } else if (operation === 'plan-enhanced') {
-        const currentRequest = await chrome.storage.local.get(['currentRequest']);
-        const updatedRequest = {
-          ...(currentRequest.currentRequest || {}),
-          automationSteps: result.steps || [],
-          showSteps: true,
-          missingInfo: null,
-          timestamp: Date.now()
-        };
-        
-        await chrome.storage.local.set({
-          currentRequest: updatedRequest,
-          requestState: { status: 'ready', timestamp: Date.now() }
-        });
+  switch (operation) {
+    case "analyze":
+      endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.ANALYZE;
+      payload = { user_request: userRequest };
+      break;
+    case "plan":
+      endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.PLAN;
+      payload = { user_request: userRequest };
+      break;
+    case "plan-enhanced":
+      endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.PLAN_ENHANCED;
+      payload = { user_request: userRequest, additional_info: additionalInfo || {} };
+      break;
+    case "get-requests":
+      endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.REQUESTS;
+      const getResponse = await fetch(endpoint, {
+        method: "GET",
+        headers: { "Content-Type": "application/json" },
+      });
+      if (!getResponse.ok) {
+        throw new Error(`API request failed: ${getResponse.status} ${getResponse.statusText}`);
       }
-    } catch (storageError) {
-      console.error('Error saving to storage:', storageError);
+      const getResult = await getResponse.json();
+      console.log(`Get requests completed successfully`);
+      return getResult;
+    case "get-request-by-id":
+      if (!requestId) {
+        throw new Error(`Request ID is required for get-request-by-id operation`);
+      }
+      endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.REQUEST_BY_ID.replace("{id}", requestId);
+      const getByIdResponse = await fetch(endpoint, {
+        method: "GET",
+        headers: { "Content-Type": "application/json" },
+      });
+      if (!getByIdResponse.ok) {
+        throw new Error(`API request failed: ${getByIdResponse.status} ${getByIdResponse.statusText}`);
+      }
+      const getByIdResult = await getByIdResponse.json();
+      console.log(`Get request by ID ${requestId} completed successfully`);
+      return getByIdResult;
+    case "validate-plan":
+      endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.VALIDATE_PLAN;
+      payload = {
+        automation_plan: message.automationPlan || [],
+        completed_steps: message.completedSteps || [],
+        full_screenshot_base64: message.fullScreenshotBase64,
+        page_context: message.pageContext || {},
+        user_request: message.userRequest || "Complete the automation task",
+        additional_info: message.additionalInfo || {},
+      };
+      break;
+    case "mark-step-completed":
+      endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.MARK_STEP_COMPLETED;
+      payload = {
+        step_number: message.stepNumber,
+        step_data: message.stepData || {},
+        execution_notes: message.executionNotes || "",
+      };
+      break;
+    default:
+      throw new Error(`Unknown text request operation: ${operation}`);
+  }
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+  }
+
+  const result = await response.json();
+  console.log(`Text request ${operation} completed successfully`);
+
+  // Save result to storage for popup to access
+  await saveToStorage(operation, result, userRequest, additionalInfo);
+  return result;
+}
+
+async function saveToStorage(operation: string, result: any, userRequest?: string, _additionalInfo?: any) {
+  try {
+    if (operation === "analyze") {
+      const currentRequest = await chrome.storage.local.get([STORAGE_KEYS.CURRENT_REQUEST]);
+      const updatedRequest = {
+        ...(currentRequest[STORAGE_KEYS.CURRENT_REQUEST] || {}),
+        text: userRequest,
+        missingInfo: result.needs_more_info ? result : null,
+        timestamp: Date.now(),
+      };
+      await chrome.storage.local.set({
+        [STORAGE_KEYS.CURRENT_REQUEST]: updatedRequest,
+        [STORAGE_KEYS.REQUEST_STATE]: result.needs_more_info
+          ? { status: "needs_info", timestamp: Date.now() }
+          : { status: "completed", timestamp: Date.now() },
+      });
+    } else if (operation === "plan-enhanced") {
+      const currentRequest = await chrome.storage.local.get([STORAGE_KEYS.CURRENT_REQUEST]);
+      const updatedRequest = {
+        ...(currentRequest[STORAGE_KEYS.CURRENT_REQUEST] || {}),
+        automationSteps: result.steps || [],
+        showSteps: true,
+        missingInfo: null,
+        timestamp: Date.now(),
+      };
+      await chrome.storage.local.set({
+        [STORAGE_KEYS.CURRENT_REQUEST]: updatedRequest,
+        [STORAGE_KEYS.REQUEST_STATE]: { status: "ready", timestamp: Date.now() },
+      });
     }
-    
-    return result;
-  } catch (error) {
-    console.error("Text request failed:", error);
-    throw error;
+  } catch (storageError) {
+    console.error("Error saving to storage:", storageError);
   }
 }
+
+// Screenshot Service functionality
+async function captureFullPageWithCDP(tabId: number): Promise<string> {
+  try {
+    console.log("📸 Starting CDP full page screenshot");
+    await chrome.debugger.attach({ tabId }, CHROME_CONFIG.DEBUGGER.VERSION);
+    console.log("🔌 Debugger attached to tab");
+
+    await chrome.debugger.sendCommand({ tabId }, "Page.enable");
+
+    const result = (await chrome.debugger.sendCommand({ tabId }, "Page.captureScreenshot", {
+      format: CHROME_CONFIG.SCREENSHOT.FORMAT,
+      quality: CHROME_CONFIG.SCREENSHOT.QUALITY,
+      captureBeyondViewport: CHROME_CONFIG.SCREENSHOT.CAPTURE_BEYOND_VIEWPORT,
+      optimizeForSpeed: CHROME_CONFIG.SCREENSHOT.OPTIMIZE_FOR_SPEED,
+    })) as { data: string };
+
+    await chrome.debugger.detach({ tabId });
+    console.log("🔌 Debugger detached from tab");
+    console.log("✅ CDP full page screenshot captured successfully");
+    return result.data;
+  } catch (error) {
+    console.error("❌ CDP screenshot failed:", error);
+    try {
+      await chrome.debugger.detach({ tabId });
+    } catch (detachError) {
+      console.error("❌ Failed to detach debugger:", detachError);
+    }
+    console.log("🔄 Falling back to viewport screenshot");
+    const screenshotDataUrl = await chrome.tabs.captureVisibleTab({
+      format: CHROME_CONFIG.SCREENSHOT.FORMAT,
+      quality: CHROME_CONFIG.SCREENSHOT.QUALITY,
+    });
+    return screenshotDataUrl.replace(/^data:image\/png;base64,/, "");
+  }
+}
+
+async function captureFullPageScreenshot() {
+  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!activeTab || !activeTab.id) {
+    throw new Error("No active tab found");
+  }
+
+  console.log("📸 Capturing screenshot for tab:", activeTab.url);
+
+  const pageInfo = await chrome.scripting.executeScript({
+    target: { tabId: activeTab.id },
+    func: () => ({
+      url: window.location.href,
+      title: document.title,
+      pageWidth: Math.max(document.body.scrollWidth, document.documentElement.scrollWidth),
+      pageHeight: Math.max(document.body.scrollHeight, document.documentElement.scrollHeight),
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      scrollX: window.pageXOffset || document.documentElement.scrollLeft,
+      scrollY: window.pageYOffset || document.documentElement.scrollTop,
+      devicePixelRatio: window.devicePixelRatio || 1,
+    }),
+  });
+
+  if (!pageInfo || pageInfo.length === 0 || !pageInfo[0].result) {
+    throw new Error("Failed to get page information");
+  }
+
+  const info = pageInfo[0].result;
+  console.log("📏 Page info:", info);
+
+  const base64Screenshot = await captureFullPageWithCDP(activeTab.id);
+
+  const result = {
+    screenshot_base64: base64Screenshot,
+    page_context: {
+      url: info.url,
+      title: info.title,
+      page_width: info.pageWidth,
+      page_height: info.pageHeight,
+      viewport_width: info.viewportWidth,
+      viewport_height: info.viewportHeight,
+      scroll_x: info.scrollX,
+      scroll_y: info.scrollY,
+      device_pixel_ratio: info.devicePixelRatio,
+      capture_timestamp: new Date().toISOString(),
+    },
+  };
+
+  console.log("✅ Screenshot captured successfully");
+  return result;
+}
+
+// Navigation Service functionality
+async function handleAutoNavigation(url: string) {
+  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!activeTab || !activeTab.id) {
+    throw new Error("No active tab found");
+  }
+
+  console.log(`🌐 Navigating to: ${url}`);
+  await chrome.tabs.update(activeTab.id, { url });
+
+  await new Promise((resolve, reject) => {
+    const timeoutId = setTimeout(() => {
+      reject(new Error("Navigation timeout"));
+    }, CHROME_CONFIG.NAVIGATION.TIMEOUT_MS);
+
+    chrome.tabs.onUpdated.addListener(function listener(tabId, changeInfo) {
+      if (tabId === activeTab.id && changeInfo.status === "complete") {
+        chrome.tabs.onUpdated.removeListener(listener);
+        clearTimeout(timeoutId);
+        resolve(void 0);
+      }
+    });
+  });
+
+  console.log("✅ Navigation completed successfully");
+  return {
+    success: true,
+    url,
+    message: `Successfully navigated to ${url}`,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+// Click Service functionality
+async function handleAutoClick(message: any) {
+  const { coordinates, target } = message;
+  if (!coordinates || typeof coordinates.x !== "number" || typeof coordinates.y !== "number") {
+    throw new Error("Valid coordinates are required for auto-click");
+  }
+
+  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!activeTab || !activeTab.id) {
+    throw new Error("No active tab found");
+  }
+
+  console.log(`🖱️ Auto-clicking at coordinates (${coordinates.x}, ${coordinates.y}) for target: ${target}`);
+
+  const clickResult = await chrome.scripting.executeScript({
+    target: { tabId: activeTab.id },
+    func: performClick,
+    args: [coordinates.x, coordinates.y, target],
+  });
+
+  if (!clickResult || clickResult.length === 0 || !clickResult[0].result) {
+    throw new Error("Click execution failed");
+  }
+
+  const result = clickResult[0].result;
+  if (!result.success) {
+    throw new Error(result.error || "Click failed");
+  }
+
+  console.log("✅ Auto-click completed successfully");
+  return {
+    success: true,
+    coordinates,
+    target,
+    element_found: result.element_found,
+    element_description: result.element_description,
+    message: result.message,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+async function handlePreviewClick(message: any) {
+  const { coordinates, target } = message;
+  if (!coordinates || typeof coordinates.x !== "number" || typeof coordinates.y !== "number") {
+    throw new Error("Valid coordinates are required for preview-click");
+  }
+
+  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!activeTab || !activeTab.id) {
+    throw new Error("No active tab found");
+  }
+
+  console.log(`👁️ Previewing click at coordinates (${coordinates.x}, ${coordinates.y}) for target: ${target}`);
+
+  const previewResult = await chrome.scripting.executeScript({
+    target: { tabId: activeTab.id },
+    func: previewClickElement,
+    args: [coordinates.x, coordinates.y, target],
+  });
+
+  if (!previewResult || previewResult.length === 0 || !previewResult[0].result) {
+    throw new Error("Preview execution failed");
+  }
+
+  const result = previewResult[0].result;
+  console.log("✅ Click preview completed successfully");
+  return {
+    success: true,
+    coordinates,
+    target,
+    element_found: result.element_found,
+    element_description: result.element_description,
+    clickable: result.clickable,
+    message: result.message,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+// DOM utility functions for injection
+function previewClickElement(x: number, y: number, _targetDescription: string) {
+  try {
+    const element = document.elementFromPoint(x, y);
+    if (!element) {
+      return {
+        success: false,
+        element_found: false,
+        clickable: false,
+        message: `No element found at coordinates (${x}, ${y})`,
+        element_description: "No element found",
+      };
+    }
+
+    console.log(`👁️ Preview: Showing coordinate marker at (${x}, ${y})`);
+
+    const existingMarkers = document.querySelectorAll(".auto-extension-coordinate-marker");
+    existingMarkers.forEach((el) => el.remove());
+
+    const marker = document.createElement("div");
+    marker.className = "auto-extension-coordinate-marker";
+    marker.style.cssText = `
+      position: fixed; width: 8px; height: 8px; background: yellow;
+      border: 2px solid white; border-radius: 50%; pointer-events: none;
+      z-index: 1000000; box-shadow: 0 0 8px rgba(255,0,0,0.8);
+    `;
+    marker.style.top = y + window.scrollY - 4 + "px";
+    marker.style.left = x + window.scrollX - 4 + "px";
+    document.body.appendChild(marker);
+
+    setTimeout(() => marker.remove(), 30000);
+
+    return {
+      success: true,
+      element_found: true,
+      clickable: true,
+      element_description: `Coordinate marker at (${x}, ${y})`,
+      message: `📍 Coordinate marker shown at (${x}, ${y})`,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      element_found: false,
+      clickable: false,
+      message: `Preview error: ${error}`,
+      element_description: "Error occurred",
+    };
+  }
+}
+
+function performClick(x: number, y: number, _targetDescription: string) {
+  try {
+    function getElementDescription(element: Element): string {
+      const tagName = element.tagName.toLowerCase();
+      const id = element.id ? `#${element.id}` : "";
+      const className = element.className ? `.${element.className.replace(/\s+/g, ".")}` : "";
+      const text = element.textContent?.trim().substring(0, 50) || "";
+      const href = (element as HTMLAnchorElement).href || "";
+      return `${tagName}${id}${className} ${text ? `"${text}"` : ""} ${href ? `(${href})` : ""}`.trim();
+    }
+
+    function isClickableElement(element: Element): boolean {
+      const tagName = element.tagName.toLowerCase();
+      const clickableTags = ["a", "button", "input", "select", "textarea", "label"];
+      if (clickableTags.includes(tagName)) return true;
+
+      const style = window.getComputedStyle(element);
+      if (style.cursor === "pointer") return true;
+
+      if ((element as HTMLElement).onclick || element.getAttribute("onclick")) return true;
+      if (element.getAttribute("role") === "button") return true;
+
+      return false;
+    }
+
+    const element = document.elementFromPoint(x, y);
+    if (!element) {
+      return {
+        success: false,
+        error: `No element found at coordinates (${x}, ${y})`,
+        element_found: false,
+      };
+    }
+
+    const elementDescription = getElementDescription(element);
+    console.log(`🎯 Found element at (${x}, ${y}):`, elementDescription);
+
+    if (!isClickableElement(element)) {
+      return {
+        success: false,
+        error: `Element at (${x}, ${y}) is not clickable: ${elementDescription}`,
+        element_found: true,
+        element_description: elementDescription,
+      };
+    }
+
+    const clickEvent = new MouseEvent("click", {
+      view: window,
+      bubbles: true,
+      cancelable: true,
+      clientX: x,
+      clientY: y,
+    });
+
+    element.dispatchEvent(clickEvent);
+    if (element instanceof HTMLElement) {
+      element.click();
+    }
+
+    return {
+      success: true,
+      element_found: true,
+      element_description: elementDescription,
+      message: `Successfully clicked ${elementDescription} at (${x}, ${y})`,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: `Click execution error: ${error}`,
+      element_found: false,
+    };
+  }
+}
+
+console.log("🚀 Background script initialized with modular architecture");

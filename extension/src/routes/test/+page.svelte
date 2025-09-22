@@ -1,361 +1,348 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-
-  let lastClickCoordinates: {x: number, y: number} | null = null;
-  let clickLog: string[] = [];
-  let isListening = false;
-
-  // Add click listener to capture coordinates
-  function startListening() {
-    isListening = true;
-    clickLog.push("🎧 Started listening for clicks...");
-    
-    // Listen for clicks on the current tab
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]?.id) {
-        chrome.tabs.sendMessage(tabs[0].id, { 
-          type: "START_CLICK_CAPTURE" 
-        });
-      }
-    });
+  let clickResults: string[] = [];
+  
+  function handleClick(elementName: string) {
+    const timestamp = new Date().toLocaleTimeString();
+    clickResults = [...clickResults, `${timestamp}: Clicked ${elementName}`];
+    console.log(`✅ Test click registered: ${elementName}`);
   }
-
-  function stopListening() {
-    isListening = false;
-    clickLog.push("⏹️ Stopped listening for clicks");
-    
-    // Stop listening for clicks
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]?.id) {
-        chrome.tabs.sendMessage(tabs[0].id, { 
-          type: "STOP_CLICK_CAPTURE" 
-        });
-      }
-    });
-  }
-
-  async function testClickAtSaved() {
-    if (!lastClickCoordinates) {
-      clickLog.push("❌ No coordinates saved yet");
-      return;
-    }
-
-    clickLog.push(`🎯 Testing click at (${lastClickCoordinates.x}, ${lastClickCoordinates.y})`);
-    
-    // Close popup first
-    setTimeout(() => {
-      window.close();
-    }, 200);
-
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) {
-        throw new Error('No active tab');
-      }
-
-      const response = await chrome.runtime.sendMessage({
-        type: 'VISION_ACTION',
-        action: 'click',
-        coordinates: lastClickCoordinates,
-        tabId: tab.id
-      });
-
-      if (response.success) {
-        clickLog.push(`✅ Click successful: ${response.result || 'OK'}`);
-      } else {
-        clickLog.push(`❌ Click failed: ${response.error}`);
-      }
-    } catch (error) {
-      clickLog.push(`💥 Error: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    }
-  }
-
-  function clearLog() {
-    clickLog = [];
-    lastClickCoordinates = null;
-    
-    // Clear from storage
-    if (chrome.storage) {
-      chrome.storage.local.remove(["testClickCoordinates", "testClickLog", "testIsListening"]);
-    }
-  }
-
-  // Load saved state on mount and poll for changes
-  onMount(() => {
-    let lastCoordinates: {x: number, y: number} | null = null;
-    
-    // Load initial state
-    if (chrome.storage) {
-      chrome.storage.local.get(["testClickCoordinates", "testClickLog", "testIsListening", "testLastCapturedElement"], (data) => {
-        if (data.testClickCoordinates) {
-          lastClickCoordinates = data.testClickCoordinates;
-          lastCoordinates = data.testClickCoordinates;
-        }
-        if (data.testClickLog) {
-          clickLog = data.testClickLog;
-        }
-        if (data.testIsListening !== undefined) {
-          isListening = data.testIsListening;
-        }
-      });
-    }
-
-    // Poll for storage changes every 500ms when listening
-    const pollInterval = setInterval(() => {
-      if (chrome.storage) {
-        chrome.storage.local.get(["testClickCoordinates", "testIsListening", "testLastCapturedElement"], (data) => {
-          // Check if new coordinates were captured
-          if (data.testClickCoordinates && 
-              (!lastCoordinates || 
-               data.testClickCoordinates.x !== lastCoordinates.x || 
-               data.testClickCoordinates.y !== lastCoordinates.y)) {
-            
-            lastClickCoordinates = data.testClickCoordinates;
-            lastCoordinates = data.testClickCoordinates;
-            
-            const element = data.testLastCapturedElement || "unknown element";
-            clickLog.push(`📍 Captured click at (${data.testClickCoordinates.x}, ${data.testClickCoordinates.y}) on ${element}`);
-            clickLog = [...clickLog];
-            
-            // Save log
-            chrome.storage.local.set({ testClickLog: clickLog });
-            
-            console.log("Detected new coordinates:", lastClickCoordinates);
-          }
-          
-          // Check if listening state changed
-          if (data.testIsListening !== undefined && data.testIsListening !== isListening) {
-            const wasListening = isListening;
-            isListening = data.testIsListening;
-            
-            if (wasListening && !isListening) {
-              clickLog.push("⏹️ Click capture stopped automatically");
-              clickLog = [...clickLog];
-              chrome.storage.local.set({ testClickLog: clickLog });
-            }
-          }
-        });
-      }
-    }, 200); // Poll every 200ms
-
-    return () => {
-      clearInterval(pollInterval);
-    };
-  });
-
-  // Save state whenever clickLog changes
-  $: if (chrome.storage && clickLog.length > 0) {
-    chrome.storage.local.set({ testClickLog: clickLog });
-  }
-
-  // Save listening state
-  $: if (chrome.storage && isListening !== undefined) {
-    chrome.storage.local.set({ testIsListening: isListening });
+  
+  function clearResults() {
+    clickResults = [];
   }
 </script>
 
-<main>
-  <h1>Click Coordinate Test</h1>
-  <p style="color: #2c2c2c;">Test coordinate-based clicking without vision API</p>
-
-  <div class="section">
-    <h2>Step 1: Capture Click</h2>
-    <p>Click a button to capture coordinates from the active tab:</p>
-    
-    <div class="button-group">
-      {#if !isListening}
-        <button on:click={startListening} class="primary">
-          🎧 Start Listening
-        </button>
-      {:else}
-        <button on:click={stopListening} class="danger">
-          ⏹️ Stop Listening
-        </button>
-      {/if}
-    </div>
-
-    {#if lastClickCoordinates}
-      <div class="coordinates">
-        <strong>Last Captured:</strong> ({lastClickCoordinates.x}, {lastClickCoordinates.y})
-      </div>
-    {/if}
-  </div>
-
-  <div class="section">
-    <h2>Step 2: Test Click</h2>
-    <p>Click the captured coordinates:</p>
-    
-    <button 
-      on:click={testClickAtSaved} 
-      disabled={!lastClickCoordinates}
-      class="test-button"
-    >
-      🎯 Click at Saved Coordinates
+<div class="test-page">
+  <h1>Auto-Click Test Page</h1>
+  <p>Use this page to test the auto-clicking functionality with various elements.</p>
+  
+  <!-- Basic Buttons -->
+  <section class="test-section">
+    <h2>Basic Buttons</h2>
+    <button class="btn-primary" on:click={() => handleClick('Primary Button')}>
+      Primary Button
     </button>
-  </div>
-
-  <div class="section">
-    <h2>Click Log</h2>
-    <div class="log">
-      {#each clickLog as entry}
-        <div class="log-entry">{entry}</div>
+    <button class="btn-secondary" on:click={() => handleClick('Secondary Button')}>
+      Secondary Button
+    </button>
+    <button class="btn-small" on:click={() => handleClick('Small Button')}>
+      Small
+    </button>
+  </section>
+  
+  <!-- Different Sizes -->
+  <section class="test-section">
+    <h2>Different Sizes</h2>
+    <button class="btn-large" on:click={() => handleClick('Large Button')}>
+      Large Button
+    </button>
+    <button class="btn-medium" on:click={() => handleClick('Medium Button')}>
+      Medium Button
+    </button>
+    <button class="btn-tiny" on:click={() => handleClick('Tiny Button')}>
+      Tiny
+    </button>
+  </section>
+  
+  <!-- Links -->
+  <section class="test-section">
+    <h2>Links</h2>
+    <a href="#" class="test-link" on:click|preventDefault={() => handleClick('Text Link')}>
+      Click this text link
+    </a>
+    <br><br>
+    <a href="#" class="button-link" on:click|preventDefault={() => handleClick('Button-style Link')}>
+      Button-style Link
+    </a>
+  </section>
+  
+  <!-- Input Elements -->
+  <section class="test-section">
+    <h2>Input Elements</h2>
+    <input type="text" placeholder="Click to focus" on:focus={() => handleClick('Text Input')} />
+    <br><br>
+    <input type="checkbox" id="test-checkbox" on:change={() => handleClick('Checkbox')} />
+    <label for="test-checkbox">Test Checkbox</label>
+    <br><br>
+    <select on:change={() => handleClick('Select Dropdown')}>
+      <option>Select an option</option>
+      <option>Option 1</option>
+      <option>Option 2</option>
+    </select>
+  </section>
+  
+  <!-- Positioned Elements -->
+  <section class="test-section">
+    <h2>Positioned Elements</h2>
+    <div class="positioned-container">
+      <button class="positioned-btn top-left" on:click={() => handleClick('Top-Left Button')}>
+        Top Left
+      </button>
+      <button class="positioned-btn top-right" on:click={() => handleClick('Top-Right Button')}>
+        Top Right
+      </button>
+      <button class="positioned-btn center" on:click={() => handleClick('Center Button')}>
+        Center
+      </button>
+      <button class="positioned-btn bottom-left" on:click={() => handleClick('Bottom-Left Button')}>
+        Bottom Left
+      </button>
+      <button class="positioned-btn bottom-right" on:click={() => handleClick('Bottom-Right Button')}>
+        Bottom Right
+      </button>
+    </div>
+  </section>
+  
+  <!-- Complex Elements -->
+  <section class="test-section">
+    <h2>Complex Elements</h2>
+    <div class="card" on:click={() => handleClick('Card Container')}>
+      <h3>Clickable Card</h3>
+      <p>This entire card is clickable</p>
+      <button class="nested-btn" on:click|stopPropagation={() => handleClick('Nested Button')}>
+        Nested Button
+      </button>
+    </div>
+  </section>
+  
+  <!-- Results Display -->
+  <section class="test-section results-section">
+    <h2>Click Results</h2>
+    <button class="btn-clear" on:click={clearResults}>Clear Results</button>
+    <div class="results-box">
+      {#each clickResults as result}
+        <div class="result-item">{result}</div>
       {/each}
-      
-      {#if clickLog.length === 0}
-        <div class="log-entry empty">No activity yet...</div>
+      {#if clickResults.length === 0}
+        <div class="no-results">No clicks recorded yet</div>
       {/if}
     </div>
-    
-    <button on:click={clearLog} class="small">Clear Log</button>
-  </div>
-
-  <div class="instructions">
-    <h3>How to use:</h3>
-    <ol>
-      <li><strong>Start Listening</strong> - Enables click capture on the current tab</li>
-      <li><strong>Click something</strong> on the webpage (button, link, etc.)</li>
-      <li><strong>Stop Listening</strong> - Disables click capture</li>
-      <li><strong>Test Click</strong> - Attempts to click at the captured coordinates</li>
-    </ol>
-  </div>
-</main>
+  </section>
+</div>
 
 <style>
-  main {
+  .test-page {
+    max-width: 800px;
+    margin: 0 auto;
     padding: 20px;
-    max-width: 500px;
+    font-family: Arial, sans-serif;
   }
-
+  
+  .test-section {
+    margin-bottom: 40px;
+    padding: 20px;
+    border: 2px solid #e0e0e0;
+    border-radius: 8px;
+  }
+  
   h1 {
-    color: #1a1a1a;
-    margin-bottom: 5px;
-  }
-
-  .section {
-    margin: 25px 0;
-    padding: 15px;
-    border: 1px solid #e0e0e0;
-    border-radius: 6px;
-    background: #fafafa;
-  }
-
-  .section h2 {
-    margin: 0 0 10px 0;
     color: #333;
-    font-size: 18px;
+    text-align: center;
   }
-
-  .button-group {
-    margin: 15px 0;
+  
+  h2 {
+    color: #555;
+    border-bottom: 2px solid #ddd;
+    padding-bottom: 10px;
   }
-
+  
+  /* Button Styles */
   button {
-    padding: 10px 16px;
-    border: 1px solid #ddd;
+    margin: 5px;
+    padding: 10px 20px;
+    border: none;
     border-radius: 4px;
-    background: white;
     cursor: pointer;
     font-size: 14px;
-    margin-right: 8px;
+    transition: all 0.2s;
   }
-
-  button:hover:not(:disabled) {
-    background: #f0f0f0;
+  
+  .btn-primary {
+    background-color: #007bff;
+    color: white;
   }
-
-  button:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
+  
+  .btn-primary:hover {
+    background-color: #0056b3;
   }
-
-  .primary {
-    background: #007bff !important;
-    color: white !important;
-    border-color: #007bff !important;
+  
+  .btn-secondary {
+    background-color: #6c757d;
+    color: white;
   }
-
-  .primary:hover:not(:disabled) {
-    background: #0056b3 !important;
+  
+  .btn-secondary:hover {
+    background-color: #545b62;
   }
-
-  .danger {
-    background: #dc3545 !important;
-    color: white !important;
-    border-color: #dc3545 !important;
+  
+  .btn-small {
+    padding: 5px 10px;
+    font-size: 12px;
   }
-
-  .danger:hover:not(:disabled) {
-    background: #c82333 !important;
+  
+  .btn-large {
+    padding: 20px 40px;
+    font-size: 18px;
   }
-
-  .test-button {
-    background: #28a745 !important;
-    color: white !important;
-    border-color: #28a745 !important;
-    font-size: 16px !important;
-    padding: 12px 20px !important;
+  
+  .btn-medium {
+    padding: 12px 24px;
+    font-size: 16px;
   }
-
-  .test-button:hover:not(:disabled) {
-    background: #218838 !important;
+  
+  .btn-tiny {
+    padding: 3px 6px;
+    font-size: 10px;
   }
-
-  .small {
-    font-size: 12px !important;
-    padding: 6px 12px !important;
+  
+  .btn-clear {
+    background-color: #dc3545;
+    color: white;
   }
-
-  .coordinates {
-    background: #fff;
-    border: 1px solid #ccc;
-    padding: 8px 12px;
-    font-family: monospace;
-    border-radius: 3px;
-    margin: 10px 0;
+  
+  .btn-clear:hover {
+    background-color: #c82333;
   }
-
-  .log {
-    background: #fff;
-    border: 1px solid #ccc;
+  
+  /* Link Styles */
+  .test-link {
+    color: #007bff;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  
+  .test-link:hover {
+    color: #0056b3;
+  }
+  
+  .button-link {
+    display: inline-block;
+    padding: 10px 20px;
+    background-color: #28a745;
+    color: white;
+    text-decoration: none;
     border-radius: 4px;
-    padding: 10px;
+    cursor: pointer;
+  }
+  
+  .button-link:hover {
+    background-color: #218838;
+  }
+  
+  /* Input Styles */
+  input, select {
+    margin: 5px;
+    padding: 8px;
+    border: 2px solid #ddd;
+    border-radius: 4px;
+  }
+  
+  input:focus, select:focus {
+    border-color: #007bff;
+    outline: none;
+  }
+  
+  /* Positioned Elements */
+  .positioned-container {
+    position: relative;
+    height: 200px;
+    background-color: #f8f9fa;
+    border: 2px dashed #dee2e6;
+    border-radius: 8px;
+  }
+  
+  .positioned-btn {
+    position: absolute;
+    padding: 8px 12px;
+    background-color: #17a2b8;
+    color: white;
+    font-size: 12px;
+  }
+  
+  .positioned-btn:hover {
+    background-color: #138496;
+  }
+  
+  .top-left {
+    top: 10px;
+    left: 10px;
+  }
+  
+  .top-right {
+    top: 10px;
+    right: 10px;
+  }
+  
+  .center {
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+  }
+  
+  .bottom-left {
+    bottom: 10px;
+    left: 10px;
+  }
+  
+  .bottom-right {
+    bottom: 10px;
+    right: 10px;
+  }
+  
+  /* Complex Elements */
+  .card {
+    background-color: #fff;
+    border: 2px solid #dee2e6;
+    border-radius: 8px;
+    padding: 20px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  
+  .card:hover {
+    border-color: #007bff;
+    box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+  }
+  
+  .nested-btn {
+    background-color: #ffc107;
+    color: #212529;
+  }
+  
+  .nested-btn:hover {
+    background-color: #e0a800;
+  }
+  
+  /* Results Section */
+  .results-section {
+    background-color: #f8f9fa;
+  }
+  
+  .results-box {
     max-height: 200px;
     overflow-y: auto;
-    margin-bottom: 10px;
-  }
-
-  .log-entry {
-    font-family: monospace;
-    font-size: 12px;
-    margin: 2px 0;
-    padding: 2px 0;
-  }
-
-  .log-entry.empty {
-    color: #666;
-    font-style: italic;
-  }
-
-  .instructions {
-    background: #f8f9fa;
-    border: 1px solid #e9ecef;
+    border: 2px solid #dee2e6;
     border-radius: 4px;
-    padding: 15px;
-    margin-top: 20px;
+    padding: 10px;
+    background-color: white;
+    margin-top: 10px;
   }
-
-  .instructions h3 {
-    margin: 0 0 10px 0;
-    color: #495057;
+  
+  .result-item {
+    padding: 5px 0;
+    border-bottom: 1px solid #eee;
+    color: #28a745;
+    font-family: monospace;
   }
-
-  .instructions ol {
-    margin: 0;
-    padding-left: 20px;
+  
+  .result-item:last-child {
+    border-bottom: none;
   }
-
-  .instructions li {
-    margin: 5px 0;
-    color: #495057;
+  
+  .no-results {
+    color: #6c757d;
+    font-style: italic;
+    text-align: center;
+    padding: 20px;
   }
 </style>

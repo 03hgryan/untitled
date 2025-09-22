@@ -107,7 +107,7 @@
   // ai api
   async function fetchDJData() {
     try {
-      const response = await fetch("http://localhost:8000/api/users");
+      const response = await fetch("http://localhost:8000/api/users/");
       if (response.ok) {
         const data = await response.json();
         console.log("DJ working?", data);
