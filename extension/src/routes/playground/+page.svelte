@@ -443,12 +443,12 @@
   }
 </script>
 
-<main>
-  <h1>🎮 Element Detection Playground</h1>
+<div class="playground">
+  <h1>Element Detection Playground</h1>
   <p>Test AI-powered element detection with visual annotations</p>
 
   <div class="controls">
-    <div class="input-group">
+    <div class="input-section">
       <label for="target-element">Target Element:</label>
       <input
         id="target-element"
@@ -460,263 +460,228 @@
       />
     </div>
 
-    <button class="test-button" on:click={runElementDetectionTest} disabled={isProcessing || !targetElement.trim()}>
-      {#if isProcessing}
-        🔄 Processing...
-      {:else}
-        🔍 Run Detection Test
-      {/if}
-    </button>
+    <div class="buttons">
+      <button class="btn primary" on:click={runElementDetectionTest} disabled={isProcessing || !targetElement.trim()}>
+        {#if isProcessing}
+          Processing...
+        {:else}
+          Run Detection Test
+        {/if}
+      </button>
 
-    <button class="annotate-button" on:click={annotateBrowser} disabled={isProcessing || !canAnnotate}>
-      {#if canAnnotate}
-        🎯 Annotate Browser
-      {:else}
-        🎯 No Detection Available
-      {/if}
-    </button>
+      <button class="btn success" on:click={annotateBrowser} disabled={isProcessing || !canAnnotate}>
+        {#if canAnnotate}
+          Annotate Browser
+        {:else}
+          No Detection Available
+        {/if}
+      </button>
 
-    <button
-      class="clear-button"
-      on:click={() => {
-        testLog = [];
-        annotatedImageDataUrl = null;
-        lastDetectionResult = null;
-        canAnnotate = false;
-        clearBrowserAnnotations();
-        saveState();
-      }}
-      disabled={isProcessing}
-    >
-      🗑️ Clear All
-    </button>
+      <button
+        class="btn secondary"
+        on:click={() => {
+          testLog = [];
+          annotatedImageDataUrl = null;
+          lastDetectionResult = null;
+          canAnnotate = false;
+          clearBrowserAnnotations();
+          saveState();
+        }}
+        disabled={isProcessing}
+      >
+        Clear All
+      </button>
 
-    <button class="clear-button" on:click={clearBrowserAnnotations} disabled={isProcessing}>
-      🎯 Clear Browser Annotations
-    </button>
+      <button class="btn secondary" on:click={clearBrowserAnnotations} disabled={isProcessing}>
+        Clear Browser Annotations
+      </button>
+    </div>
   </div>
 
   <div class="log-section">
     <h2>Test Log</h2>
-    <div class="log-container">
+    <div class="log">
       {#each testLog as log}
-        <div class="log-entry">{log}</div>
+        <div class="log-item">{log}</div>
       {/each}
       {#if testLog.length === 0}
-        <div class="log-entry empty">No tests run yet...</div>
+        <div class="log-item empty">No tests run yet...</div>
       {/if}
     </div>
   </div>
 
   {#if annotatedImageDataUrl}
-    <div class="result-section">
-      <h2>🎯 Detection Result</h2>
-      <div class="image-container">
-        <img src={annotatedImageDataUrl} alt="Element detection result with annotations" class="annotated-image" />
-        <p class="image-caption">
-          Screenshot with detected element highlighted, bounding box, and center point markers
-        </p>
+    <div class="result">
+      <h2>Detection Result</h2>
+      <div class="image-box">
+        <img src={annotatedImageDataUrl} alt="Element detection result with annotations" />
+        <p>Screenshot with detected element highlighted</p>
       </div>
     </div>
   {/if}
-</main>
+</div>
 
 <style>
-  main {
+  .playground {
     padding: 20px;
-    max-width: 700px;
-    background: #ffffff;
-    color: #333333;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   }
 
   h1 {
-    color: #1a1a1a;
-    margin-bottom: 5px;
-    font-size: 24px;
+    margin: 0 0 4px 0;
+    font-size: 18px;
+    color: #333;
   }
 
   p {
-    color: #2c2c2c;
-    margin-bottom: 20px;
+    margin: 0 0 20px 0;
+    color: #666;
+    font-size: 14px;
   }
 
   .controls {
-    background: #f8f9fa;
-    border: 1px solid #dee2e6;
-    border-radius: 8px;
-    padding: 20px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    padding: 16px;
     margin-bottom: 20px;
   }
 
-  .input-group {
-    margin-bottom: 15px;
+  .input-section {
+    margin-bottom: 16px;
   }
 
-  .input-group label {
+  .input-section label {
     display: block;
-    margin-bottom: 5px;
+    margin-bottom: 4px;
     font-weight: 500;
-    color: #495057;
-  }
-
-  .input-group input {
-    width: 100%;
-    padding: 10px 12px;
-    border: 2px solid #ced4da;
-    border-radius: 6px;
+    color: #333;
     font-size: 14px;
-    transition: border-color 0.2s;
   }
 
-  .input-group input:focus {
+  .input-section input {
+    width: 100%;
+    padding: 8px 12px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    font-size: 14px;
+    box-sizing: border-box;
+  }
+
+  .input-section input:focus {
     outline: none;
     border-color: #007bff;
   }
 
-  .input-group input:disabled {
-    background: #e9ecef;
-    opacity: 0.7;
+  .input-section input:disabled {
+    background: #f8f9fa;
+    color: #6c757d;
   }
 
-  .test-button {
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .btn {
+    padding: 8px 16px;
+    border: none;
+    border-radius: 4px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+
+  .btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .btn.primary {
     background: #007bff;
     color: white;
-    border: none;
-    padding: 12px 20px;
-    border-radius: 6px;
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-    margin-right: 10px;
-    transition: background-color 0.2s;
   }
 
-  .test-button:hover:not(:disabled) {
+  .btn.primary:hover:not(:disabled) {
     background: #0056b3;
   }
 
-  .test-button:disabled {
-    background: #6c757d;
-    cursor: not-allowed;
-  }
-
-  .annotate-button {
+  .btn.success {
     background: #28a745;
     color: white;
-    border: none;
-    padding: 12px 20px;
-    border-radius: 6px;
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-    margin-right: 10px;
-    margin-top: 10px;
-    transition: background-color 0.2s;
   }
 
-  .annotate-button:hover:not(:disabled) {
+  .btn.success:hover:not(:disabled) {
     background: #218838;
   }
 
-  .annotate-button:disabled {
-    background: #6c757d;
-    cursor: not-allowed;
-    opacity: 0.7;
-  }
-
-  .clear-button {
+  .btn.secondary {
     background: #6c757d;
     color: white;
-    border: none;
-    padding: 12px 16px;
-    border-radius: 6px;
-    font-size: 14px;
-    cursor: pointer;
-    transition: background-color 0.2s;
-    margin-right: 10px;
-    margin-top: 10px;
   }
 
-  .clear-button:hover:not(:disabled) {
+  .btn.secondary:hover:not(:disabled) {
     background: #5a6268;
   }
 
-  .clear-button:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  .log-section {
-    background: #ffffff;
-  }
-
   .log-section h2 {
-    margin-bottom: 10px;
-    color: #495057;
-    font-size: 18px;
+    margin: 0 0 8px 0;
+    color: #333;
+    font-size: 16px;
   }
 
-  .log-container {
+  .log {
     background: #f8f9fa;
-    border: 1px solid #dee2e6;
-    border-radius: 6px;
-    padding: 15px;
-    max-height: 400px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    padding: 12px;
+    max-height: 250px;
     overflow-y: auto;
   }
 
-  .log-entry {
-    margin-bottom: 8px;
-    padding: 6px 0;
-    font-family: "Monaco", "Consolas", monospace;
-    font-size: 13px;
-    line-height: 1.4;
+  .log-item {
+    margin-bottom: 4px;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.3;
   }
 
-  .log-entry:last-child {
+  .log-item:last-child {
     margin-bottom: 0;
   }
 
-  .log-entry.empty {
-    color: #6c757d;
+  .log-item.empty {
+    color: #666;
     font-style: italic;
     text-align: center;
     padding: 20px 0;
   }
 
-  .result-section {
-    background: #ffffff;
+  .result {
     margin-top: 20px;
   }
 
-  .result-section h2 {
-    margin-bottom: 15px;
-    color: #495057;
-    font-size: 18px;
+  .result h2 {
+    margin: 0 0 8px 0;
+    color: #333;
+    font-size: 16px;
   }
 
-  .image-container {
-    background: #f8f9fa;
-    border: 1px solid #dee2e6;
-    border-radius: 6px;
-    padding: 15px;
+  .image-box {
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    padding: 12px;
     text-align: center;
   }
 
-  .annotated-image {
+  .image-box img {
     max-width: 100%;
     height: auto;
-    border: 2px solid #007bff;
+    border: 1px solid #ccc;
     border-radius: 4px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
   }
 
-  .image-caption {
-    margin-top: 10px;
-    color: #6c757d;
-    font-size: 13px;
-    font-style: italic;
-    line-height: 1.4;
+  .image-box p {
+    margin: 8px 0 0 0;
+    color: #666;
+    font-size: 12px;
   }
 </style>

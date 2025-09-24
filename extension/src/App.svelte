@@ -16,6 +16,7 @@
   import NewMainPage from "./routes/new/+page.svelte";
   import NewPlanPage from "./routes/new/plan/+page.svelte";
   import NewRequestsPage from "./routes/new/requests/+page.svelte";
+  import V2Page from "./routes/v2/+page.svelte";
 
   const routes = {
     "/": HomePage,
@@ -32,6 +33,7 @@
     "/new": NewMainPage,
     "/new/plan": NewPlanPage,
     "/new/requests": NewRequestsPage,
+    "/v2": V2Page,
   };
 
   const ROUTE_STORAGE_KEY = "lastVisitedRoute";
@@ -52,150 +54,54 @@
   });
 </script>
 
-<div class="app">
-  <nav class="navbar">
-    <div class="nav-section main-nav">
-      <a href="/" use:link class="nav-item">🏠 Home</a>
-      <a href="/new" use:link class="nav-item featured">✨ New</a>
-      <a href="/app" use:link class="nav-item">🚀 App</a>
-    </div>
-    <div class="nav-section tools-nav">
-      <a href="/vision" use:link class="nav-item">👁️ Vision</a>
-      <a href="/coordinate" use:link class="nav-item">🎯 Coordinate</a>
-      <a href="/playground" use:link class="nav-item">🎮 Playground</a>
-      <a href="/live" use:link class="nav-item">📡 Live</a>
-    </div>
-    <div class="nav-section utility-nav">
-      <a href="/test" use:link class="nav-item">🧪 Test</a>
-      <a href="/archieve" use:link class="nav-item">📁 Archive</a>
-      <a href="/missinginfo" use:link class="nav-item">❓ Missing Info</a>
-    </div>
+<div class="popup">
+  <nav class="nav">
+    <a href="/new" use:link class="nav-link">New</a>
+    <a href="/v2" use:link class="nav-link">V2</a>
+    <a href="/playground" use:link class="nav-link">Playground</a>
   </nav>
-  <main class="main-content">
+  <main class="content">
     <svelte:component this={router} {routes} />
   </main>
 </div>
 
 <style>
-  .app {
-    min-height: 100vh;
+  .popup {
+    max-width: 600px;
+    max-height: 800px;
     display: flex;
     flex-direction: column;
-    font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
-    background: #f8f9fa;
+    font-family:
+      system-ui,
+      -apple-system,
+      sans-serif;
+    background: #fff;
   }
 
-  .navbar {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    padding: 12px 16px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  .nav {
     display: flex;
-    flex-direction: column;
-    gap: 8px;
-    border-bottom: 1px solid #e0e0e0;
+    gap: 1px;
+    background: #f0f0f0;
+    padding: 8px;
   }
 
-  .nav-section {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    justify-content: center;
-    align-items: center;
-  }
-
-  .main-nav {
-    border-bottom: 1px solid rgba(255, 255, 255, 0.2);
-    padding-bottom: 8px;
-  }
-
-  .nav-item {
+  .nav-link {
+    flex: 1;
+    padding: 8px 16px;
+    text-align: center;
     text-decoration: none;
-    color: rgba(255, 255, 255, 0.9);
-    font-size: 13px;
-    font-weight: 500;
-    padding: 6px 12px;
-    border-radius: 20px;
-    transition: all 0.2s ease;
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    white-space: nowrap;
+    color: #333;
+    background: #fff;
+    border-radius: 4px;
+    font-size: 14px;
   }
 
-  .nav-item:hover {
-    background: rgba(255, 255, 255, 0.2);
-    color: white;
-    transform: translateY(-1px);
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  .nav-link:hover {
+    background: #e9e9e9;
   }
 
-  .nav-item.featured {
-    background: linear-gradient(135deg, #28a745, #20c997);
-    color: white;
-    font-weight: 600;
-    border: 1px solid rgba(255, 255, 255, 0.3);
-    box-shadow: 0 2px 8px rgba(40, 167, 69, 0.3);
-  }
-
-  .nav-item.featured:hover {
-    background: linear-gradient(135deg, #20c997, #28a745);
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(40, 167, 69, 0.4);
-  }
-
-  .main-content {
+  .content {
     flex: 1;
     overflow: auto;
-  }
-
-  /* Responsive design */
-  @media (min-width: 600px) {
-    .navbar {
-      flex-direction: row;
-      justify-content: space-between;
-      align-items: center;
-    }
-
-    .nav-section {
-      justify-content: flex-start;
-    }
-
-    .main-nav {
-      border-bottom: none;
-      border-right: 1px solid rgba(255, 255, 255, 0.2);
-      padding-right: 16px;
-      padding-bottom: 0;
-    }
-
-    .utility-nav {
-      margin-left: auto;
-    }
-  }
-
-  /* Active route styling */
-  .nav-item:global(.active) {
-    background: rgba(255, 255, 255, 0.3);
-    color: white;
-    font-weight: 600;
-  }
-
-  /* Hover animations */
-  .nav-item {
-    position: relative;
-    overflow: hidden;
-  }
-
-  .nav-item::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: -100%;
-    width: 100%;
-    height: 100%;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.1), transparent);
-    transition: left 0.5s;
-  }
-
-  .nav-item:hover::before {
-    left: 100%;
   }
 </style>

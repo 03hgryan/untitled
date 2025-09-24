@@ -7,7 +7,8 @@
  */
 
 // Import only the configuration to keep it organized
-import { API_CONFIG, CHROME_CONFIG, STORAGE_KEYS } from "./background/config";
+import { API_CONFIG, CHROME_CONFIG } from "./background/config";
+import { TaskStateManager } from "./lib/services/taskStateManager";
 
 // Message handler with all functionality inline for Chrome extension compatibility
 chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
@@ -73,10 +74,150 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
         console.error("User text request failed:", error);
       });
     return true;
+  } else if (message.type === "SAVE_REQUEST_WITH_ANSWERS") {
+    handleSaveRequestWithAnswers(message)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("Save request with answers failed:", error);
+      });
+    return true;
+  } else if (message.type === "FIND_INITIAL_URL") {
+    handleFindInitialUrl(message)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("Find initial URL failed:", error);
+      });
+    return true;
+  } else if (message.type === "GET_CURRENT_TASK_STATE") {
+    console.log("🔍 GET_CURRENT_TASK_STATE requested - retrieving stored task data");
+    TaskStateManager.getCurrentTask()
+      .then((taskState) => {
+        console.log("📊 Retrieved task state from background service:", {
+          hasTaskState: !!taskState,
+          taskName: taskState?.taskName,
+          taskStatus: taskState?.taskStatus,
+          hasData: !!taskState?.data
+        });
+
+        if (taskState?.data) {
+          console.log("📋 Task data stored:", taskState.data);
+        }
+
+        sendResponse({ success: true, taskState });
+      })
+      .catch((error) => {
+        console.error("❌ Failed to retrieve task state from background service:", error);
+        sendResponse({ success: false, error: error.message });
+      });
+    return true;
+  } else if (message.type === "CLEAR_TASK_STATE") {
+    console.log("🗑️ CLEAR_TASK_STATE requested - clearing stored task data");
+    TaskStateManager.clearTask()
+      .then(() => {
+        console.log("✅ Task state successfully cleared from background service");
+        sendResponse({ success: true });
+      })
+      .catch((error) => {
+        console.error("❌ Failed to clear task state from background service:", error);
+        sendResponse({ success: false, error: error.message });
+      });
+    return true;
   }
 });
 
 // API Service functionality
+async function handleFindInitialUrl(message: any) {
+  const { userRequest, answers } = message;
+
+  // Set finding initial URL state
+  await TaskStateManager.setTask("FindingInitialUrl", "loading", {
+    userRequest,
+    userAnswers: answers
+  });
+
+  const endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.FIND_INITIAL_URL;
+  console.log("Finding initial URL for request:", userRequest);
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      user_request: userRequest,
+      additional_info: answers
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+  }
+
+  const result = await response.json();
+  console.log(`Initial URL found: ${result.initial_url}`);
+
+  // Update task state with found initial URL
+  await TaskStateManager.setTask("InitialUrlFound", "completed", {
+    userRequest,
+    userAnswers: answers,
+    initialUrl: result.initial_url
+  });
+
+  return result;
+}
+
+async function handleSaveRequestWithAnswers(message: any) {
+  const { userRequest, answers } = message;
+
+  // Start task state tracking for missing info submission
+  await TaskStateManager.setTask("SavingUserData", "loading", {
+    userRequest,
+    userAnswers: answers
+  });
+
+  try {
+    const endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.SAVE_REQUEST_WITH_ANSWERS;
+    console.log("Saving request with answers to endpoint:", endpoint);
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_request: userRequest,
+        additional_info: answers
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+    }
+
+    const result = await response.json();
+    console.log(`Save request with answers completed successfully`);
+
+    // Complete task - automation is now ready
+    await TaskStateManager.setTask("AutomationReady", "completed", {
+      userRequest,
+      userAnswers: answers
+    });
+
+    return result;
+
+  } catch (error) {
+    // Handle task failure
+    await TaskStateManager.setTask("SavingUserData", "error", {
+      userRequest,
+      userAnswers: answers,
+      errorMessage: error instanceof Error ? error.message : 'Unknown error'
+    });
+    throw error;
+  }
+}
+
 async function handleUserTextRequest(message: any) {
   const { text } = message;
   const endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.GEMINI_ANALYZE;
@@ -100,6 +241,15 @@ async function handleUserTextRequest(message: any) {
 async function handleTextRequest(message: any) {
   console.log("Handling text request:", message);
   const { operation, userRequest, additionalInfo, requestId } = message;
+
+  // Start task state tracking for analyze operation
+  if (operation === "analyze") {
+    await TaskStateManager.setTask("AnalyzingUserText", "loading", {
+      userRequest
+    });
+  }
+
+  try {
 
   let endpoint = "";
   let payload: any = {};
@@ -177,48 +327,33 @@ async function handleTextRequest(message: any) {
     throw new Error(`API request failed: ${response.status} ${response.statusText}`);
   }
 
-  const result = await response.json();
-  console.log(`Text request ${operation} completed successfully`);
+    const result = await response.json();
+    console.log(`Text request ${operation} completed successfully`);
 
-  // Save result to storage for popup to access
-  await saveToStorage(operation, result, userRequest, additionalInfo);
-  return result;
-}
-
-async function saveToStorage(operation: string, result: any, userRequest?: string, _additionalInfo?: any) {
-  try {
+    // Complete task state tracking for analyze operation
     if (operation === "analyze") {
-      const currentRequest = await chrome.storage.local.get([STORAGE_KEYS.CURRENT_REQUEST]);
-      const updatedRequest = {
-        ...(currentRequest[STORAGE_KEYS.CURRENT_REQUEST] || {}),
-        text: userRequest,
-        missingInfo: result.needs_more_info ? result : null,
-        timestamp: Date.now(),
-      };
-      await chrome.storage.local.set({
-        [STORAGE_KEYS.CURRENT_REQUEST]: updatedRequest,
-        [STORAGE_KEYS.REQUEST_STATE]: result.needs_more_info
-          ? { status: "needs_info", timestamp: Date.now() }
-          : { status: "completed", timestamp: Date.now() },
-      });
-    } else if (operation === "plan-enhanced") {
-      const currentRequest = await chrome.storage.local.get([STORAGE_KEYS.CURRENT_REQUEST]);
-      const updatedRequest = {
-        ...(currentRequest[STORAGE_KEYS.CURRENT_REQUEST] || {}),
-        automationSteps: result.steps || [],
-        showSteps: true,
-        missingInfo: null,
-        timestamp: Date.now(),
-      };
-      await chrome.storage.local.set({
-        [STORAGE_KEYS.CURRENT_REQUEST]: updatedRequest,
-        [STORAGE_KEYS.REQUEST_STATE]: { status: "ready", timestamp: Date.now() },
+      await TaskStateManager.setTask("AnalysisComplete", "completed", {
+        userRequest,
+        missingFields: result.missing_information || [],
+        needsMoreInfo: result.needs_more_info
       });
     }
-  } catch (storageError) {
-    console.error("Error saving to storage:", storageError);
+
+    return result;
+
+  } catch (error) {
+    // Handle task failure for analyze operation
+    if (operation === "analyze") {
+      await TaskStateManager.setTask("AnalyzingUserText", "error", {
+        userRequest,
+        errorMessage: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+    throw error;
   }
 }
+
+
 
 // Screenshot Service functionality
 async function captureFullPageWithCDP(tabId: number): Promise<string> {

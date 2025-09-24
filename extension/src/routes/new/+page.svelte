@@ -124,12 +124,11 @@
   }
 </script>
 
-<div class="page">
+<div class="new-page">
   <StatusBar status={currentStatus} />
 
   {#if !missingInfo}
-    <!-- Main request form -->
-    <div class="section">
+    <div class="form-section">
       <RequestForm
         bind:value={text}
         {loading}
@@ -138,7 +137,7 @@
       />
     </div>
 
-    <div class="section">
+    <div class="button-section">
       <Button
         type="secondary"
         fullWidth
@@ -149,133 +148,120 @@
       </Button>
     </div>
   {:else}
-    <!-- Missing information form -->
-    <div class="section">
-      <div class="missing-info">
-        <h3>Additional Information Needed</h3>
-        <p class="subtitle">Please provide the following details:</p>
+    <div class="info-section">
+      <h3>Additional Information Needed</h3>
+      <p>Please provide the following details:</p>
 
-        <form on:submit|preventDefault={handleMissingInfoSubmit} class="info-form">
-          {#each missingInfo.missing_information as field}
-            <div class="field-group">
-              <label for={field.field_name}>
-                {field.question}
-                {#if field.required}
-                  <span class="required">*</span>
-                {/if}
-              </label>
-              <input
-                id={field.field_name}
-                type="text"
-                bind:value={answers[field.field_name]}
-                disabled={loading}
-                required={field.required}
-                placeholder="Enter your response"
-              />
-            </div>
-          {/each}
-
-          <div class="form-actions">
-            <Button
-              type="primary"
-              {loading}
+      <form on:submit|preventDefault={handleMissingInfoSubmit}>
+        {#each missingInfo.missing_information as field}
+          <div class="field">
+            <label for={field.field_name}>
+              {field.question}
+              {#if field.required}<span class="required">*</span>{/if}
+            </label>
+            <input
+              id={field.field_name}
+              type="text"
+              bind:value={answers[field.field_name]}
               disabled={loading}
-              fullWidth
-            >
-              {loading ? 'Creating Plan...' : 'Generate Automation Plan'}
-            </Button>
-
-            <Button
-              type="secondary"
-              disabled={loading}
-              fullWidth
-              on:click={startNew}
-            >
-              Start Over
-            </Button>
+              required={field.required}
+              placeholder="Enter your response"
+            />
           </div>
-        </form>
-      </div>
+        {/each}
+
+        <div class="actions">
+          <Button
+            type="primary"
+            {loading}
+            disabled={loading}
+            fullWidth
+          >
+            {loading ? 'Creating Plan...' : 'Generate Automation Plan'}
+          </Button>
+
+          <Button
+            type="secondary"
+            disabled={loading}
+            fullWidth
+            on:click={startNew}
+          >
+            Start Over
+          </Button>
+        </div>
+      </form>
     </div>
   {/if}
 </div>
 
 <style>
-  .page {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-  }
-
-  .section {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .missing-info {
-    background: #f9f9f9;
-    border: 1px solid #ddd;
-    border-radius: 8px;
+  .new-page {
     padding: 20px;
   }
 
-  .missing-info h3 {
+  .form-section,
+  .button-section {
+    margin-bottom: 20px;
+  }
+
+  .info-section {
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    padding: 20px;
+  }
+
+  .info-section h3 {
     margin: 0 0 8px 0;
+    font-size: 16px;
     color: #333;
   }
 
-  .subtitle {
-    color: #6c757d;
-    font-size: 14px;
+  .info-section p {
     margin: 0 0 20px 0;
+    color: #666;
+    font-size: 14px;
   }
 
-  .info-form {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
+  .field {
+    margin-bottom: 16px;
   }
 
-  .field-group {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  label {
+  .field label {
+    display: block;
+    margin-bottom: 4px;
     font-weight: 500;
-    color: #2c3e50;
+    color: #333;
     font-size: 14px;
   }
 
   .required {
-    color: #f44336;
+    color: #dc3545;
   }
 
-  input {
-    padding: 10px;
-    border: 1px solid #e0e0e0;
-    border-radius: 6px;
+  .field input {
+    width: 100%;
+    padding: 8px 12px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
     font-size: 14px;
-    transition: border-color 0.2s;
+    box-sizing: border-box;
   }
 
-  input:focus {
-    border-color: #2196f3;
+  .field input:focus {
+    border-color: #007bff;
     outline: none;
-    box-shadow: 0 0 0 3px rgba(33, 150, 243, 0.1);
   }
 
-  input:disabled {
-    background-color: #f5f5f5;
-    color: #666;
-    cursor: not-allowed;
+  .field input:disabled {
+    background: #f8f9fa;
+    color: #6c757d;
   }
 
-  .form-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    margin-top: 8px;
+  .actions {
+    margin-top: 20px;
+  }
+
+  .actions :global(button) {
+    margin-bottom: 8px;
   }
 </style>

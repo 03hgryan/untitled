@@ -28,13 +28,6 @@
     color: black;
   }
 
-  input {
-    padding: 10px;
-    font-size: 16px;
-    margin-bottom: 10px;
-    width: 300px;
-  }
-
   button {
     padding: 10px 20px;
     font-size: 16px;

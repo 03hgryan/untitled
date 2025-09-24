@@ -11,6 +11,8 @@ export const API_CONFIG = {
     PLAN_ENHANCED: '/api/automation/plan-enhanced/',
     REQUESTS: '/api/automation/requests/',
     REQUEST_BY_ID: '/api/automation/requests/{id}/',
+    SAVE_REQUEST_WITH_ANSWERS: '/api/automation/save-answers/',
+    FIND_INITIAL_URL: '/api/automation/find-initial-url/',
 
     // Execution endpoints
     VALIDATE_PLAN: '/api/execution/validate-plan/',
