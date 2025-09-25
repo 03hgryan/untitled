@@ -79,34 +79,21 @@ export class TextAnalysisService {
   }
 
   /**
-   * Saves user request with answers to backend
+   * Processes complete user submission: finds URL and saves data in background
    */
-  static async saveRequestWithAnswers(userRequest: string, answers: Record<string, string>): Promise<void> {
+  static async processUserSubmission(userRequest: string, answers: Record<string, string>): Promise<{ initialUrl: string }> {
     const response = await chrome.runtime.sendMessage({
-      type: "SAVE_REQUEST_WITH_ANSWERS",
+      type: "PROCESS_USER_SUBMISSION",
       userRequest,
       answers
     });
 
     if (!response.success) {
-      throw new Error(`Failed to save request: ${response.error}`);
-    }
-  }
-
-  /**
-   * Finds the optimal initial URL based on user request and answers
-   */
-  static async findInitialUrl(userRequest: string, answers: Record<string, string>): Promise<string> {
-    const response = await chrome.runtime.sendMessage({
-      type: "FIND_INITIAL_URL",
-      userRequest,
-      answers
-    });
-
-    if (!response.success) {
-      throw new Error(`Failed to find initial URL: ${response.error}`);
+      throw new Error(`Failed to process submission: ${response.error}`);
     }
 
-    return response.result.initial_url;
+    return {
+      initialUrl: response.result.initialUrl
+    };
   }
 }

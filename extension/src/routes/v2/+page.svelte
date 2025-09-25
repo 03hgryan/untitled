@@ -46,8 +46,117 @@
           console.log('📋 Task data:', taskState.data);
         }
 
-        // Simple restoration - just log what we got from background
-        console.log('🔄 Frontend can now use:', `taskState.taskName === "${taskState.taskName}" && taskState.taskStatus === "${taskState.taskStatus}"`);
+        // Restore UI state based on task name and status
+        console.log('🔄 Restoring UI for:', `${taskState.taskName} (${taskState.taskStatus})`);
+
+        if (taskState.taskName === "TextAnalysis") {
+          // Restore text analysis data
+          textInput = taskState.data?.userRequest || '';
+
+          if (taskState.taskStatus === "loading") {
+            // Analysis in progress
+            isAnalyzing = true;
+            showTextRequestSection = true;
+            showMissingInfoSection = false;
+          } else if (taskState.taskStatus === "completed") {
+            // Analysis completed - show missing info section if needed
+            isAnalyzing = false;
+            analysisResult = {
+              request_id: '',
+              needs_more_info: taskState.data?.needsMoreInfo || false,
+              missing_information: taskState.data?.missingFields || [],
+              confidence: 0.8
+            };
+
+            if (taskState.data?.needsMoreInfo && taskState.data?.missingFields?.length > 0) {
+              showTextRequestSection = false;
+              showMissingInfoSection = true;
+            } else {
+              showTextRequestSection = false;
+              showMissingInfoSection = false;
+              isDataSaved = true;
+            }
+          } else if (taskState.taskStatus === "error") {
+            // Analysis failed
+            isAnalyzing = false;
+            error = taskState.data?.errorMessage || 'Analysis failed';
+            showTextRequestSection = true;
+            showMissingInfoSection = false;
+          }
+
+        } else if (taskState.taskName === "UrlDiscovery") {
+          // Restore URL discovery data
+          textInput = taskState.data?.userRequest || '';
+          answers = taskState.data?.userAnswers || {};
+
+          // Need to recreate analysisResult for the missing info form to work
+          analysisResult = {
+            request_id: '',
+            needs_more_info: true,
+            missing_information: Object.keys(answers).map(key => ({
+              field_name: key,
+              question: `${key}:`,
+              required: true
+            })),
+            confidence: 0.8
+          };
+
+          if (taskState.taskStatus === "loading") {
+            // URL discovery in progress
+            isSaving = true;
+            showTextRequestSection = false;
+            showMissingInfoSection = true;
+          } else if (taskState.taskStatus === "completed") {
+            // URL found - data saving continues automatically in background
+            isSaving = true;
+            showTextRequestSection = false;
+            showMissingInfoSection = true;
+            console.log('🎯 URL found:', taskState.data?.initialUrl, '- data saving continues in background');
+          } else if (taskState.taskStatus === "error") {
+            // URL discovery failed
+            isSaving = false;
+            error = taskState.data?.errorMessage || 'URL discovery failed';
+            showTextRequestSection = false;
+            showMissingInfoSection = true;
+          }
+
+        } else if (taskState.taskName === "DataSaving") {
+          // Restore data saving state
+          textInput = taskState.data?.userRequest || '';
+          answers = taskState.data?.userAnswers || {};
+
+          // Need to recreate analysisResult for the missing info form to work
+          analysisResult = {
+            request_id: '',
+            needs_more_info: true,
+            missing_information: Object.keys(answers).map(key => ({
+              field_name: key,
+              question: `${key}:`,
+              required: true
+            })),
+            confidence: 0.8
+          };
+
+          if (taskState.taskStatus === "loading") {
+            // Data saving in progress
+            isSaving = true;
+            showTextRequestSection = false;
+            showMissingInfoSection = true;
+          } else if (taskState.taskStatus === "completed") {
+            // Everything complete - ready for automation
+            isSaving = false;
+            isDataSaved = true;
+            showTextRequestSection = false;
+            showMissingInfoSection = true;
+            console.log('🚀 Ready for automation!');
+          } else if (taskState.taskStatus === "error") {
+            // Data saving failed
+            isSaving = false;
+            error = taskState.data?.errorMessage || 'Data saving failed';
+            showTextRequestSection = false;
+            showMissingInfoSection = true;
+          }
+        }
       } else if (response.success && !response.taskState) {
         console.log('ℹ️ No task state found in background service - starting fresh');
       } else {
@@ -61,16 +170,36 @@
   /**
    * Component initialization
    */
-  onMount(async () => {
-    try {
-      // Save current route for persistence
-      await chrome.storage.local.set({ lastVisitedRoute: "/v2" });
+  onMount(() => {
+    // Listen for task state changes while popup is open
+    const handleStorageChange = (changes: any, areaName: string) => {
+      if (areaName === 'local' && changes['current_task_state']) {
+        console.log('🔄 Task state changed while popup open - updating UI');
+        loadTaskState();
+      }
+    };
 
-      // Load current task state from background
-      await loadTaskState();
-    } catch (error) {
-      console.error('Error on mount:', error);
-    }
+    chrome.storage.onChanged.addListener(handleStorageChange);
+
+    // Initialize async operations
+    const initialize = async () => {
+      try {
+        // Save current route for persistence
+        await chrome.storage.local.set({ lastVisitedRoute: "/v2" });
+
+        // Load current task state from background
+        await loadTaskState();
+      } catch (error) {
+        console.error('Error on mount:', error);
+      }
+    };
+
+    initialize();
+
+    // Cleanup listener when component is destroyed
+    return () => {
+      chrome.storage.onChanged.removeListener(handleStorageChange);
+    };
   });
 
   /**
@@ -126,15 +255,9 @@
           return;
         }
 
-        // Find initial URL to navigate to
-        const initialUrl = await TextAnalysisService.findInitialUrl(textInput, answers);
-        console.log('Initial URL found:', initialUrl);
-
-        // Save request with answers and initial URL to backend
-        await TextAnalysisService.saveRequestWithAnswers(textInput, {
-          ...answers,
-          initial_url: initialUrl
-        });
+        // Process complete submission: URL discovery + data saving
+        await TextAnalysisService.processUserSubmission(textInput, answers);
+        console.log('Complete submission processed in background');
 
         isDataSaved = true;
       }
@@ -259,7 +382,7 @@
           {#if !isDataSaved}
             <button type="submit" class="btn primary" disabled={isSaving}>
               {#if isSaving}
-                Saving...
+                Processing...
               {:else}
                 Submit
               {/if}

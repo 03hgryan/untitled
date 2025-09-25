@@ -74,24 +74,14 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
         console.error("User text request failed:", error);
       });
     return true;
-  } else if (message.type === "SAVE_REQUEST_WITH_ANSWERS") {
-    handleSaveRequestWithAnswers(message)
+  } else if (message.type === "PROCESS_USER_SUBMISSION") {
+    handleProcessUserSubmission(message)
       .then((result) => {
         sendResponse({ success: true, result });
       })
       .catch((error) => {
         sendResponse({ success: false, error: error.message });
-        console.error("Save request with answers failed:", error);
-      });
-    return true;
-  } else if (message.type === "FIND_INITIAL_URL") {
-    handleFindInitialUrl(message)
-      .then((result) => {
-        sendResponse({ success: true, result });
-      })
-      .catch((error) => {
-        sendResponse({ success: false, error: error.message });
-        console.error("Find initial URL failed:", error);
+        console.error("Process user submission failed:", error);
       });
     return true;
   } else if (message.type === "GET_CURRENT_TASK_STATE") {
@@ -132,58 +122,18 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
 });
 
 // API Service functionality
-async function handleFindInitialUrl(message: any) {
+async function handleProcessUserSubmission(message: any) {
   const { userRequest, answers } = message;
-
-  // Set finding initial URL state
-  await TaskStateManager.setTask("FindingInitialUrl", "loading", {
-    userRequest,
-    userAnswers: answers
-  });
-
-  const endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.FIND_INITIAL_URL;
-  console.log("Finding initial URL for request:", userRequest);
-
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      user_request: userRequest,
-      additional_info: answers
-    }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`API request failed: ${response.status} ${response.statusText}`);
-  }
-
-  const result = await response.json();
-  console.log(`Initial URL found: ${result.initial_url}`);
-
-  // Update task state with found initial URL
-  await TaskStateManager.setTask("InitialUrlFound", "completed", {
-    userRequest,
-    userAnswers: answers,
-    initialUrl: result.initial_url
-  });
-
-  return result;
-}
-
-async function handleSaveRequestWithAnswers(message: any) {
-  const { userRequest, answers } = message;
-
-  // Start task state tracking for missing info submission
-  await TaskStateManager.setTask("SavingUserData", "loading", {
-    userRequest,
-    userAnswers: answers
-  });
 
   try {
-    const endpoint = API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.SAVE_REQUEST_WITH_ANSWERS;
-    console.log("Saving request with answers to endpoint:", endpoint);
+    // Step 1: Start URL discovery
+    await TaskStateManager.setTask("UrlDiscovery", "loading", {
+      userRequest,
+      userAnswers: answers
+    });
 
-    const response = await fetch(endpoint, {
+    console.log("🔍 Starting URL discovery for:", userRequest);
+    const urlResult = await fetch(API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.FIND_INITIAL_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -192,28 +142,79 @@ async function handleSaveRequestWithAnswers(message: any) {
       }),
     });
 
-    if (!response.ok) {
-      throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+    if (!urlResult.ok) {
+      throw new Error(`URL discovery failed: ${urlResult.status} ${urlResult.statusText}`);
     }
 
-    const result = await response.json();
-    console.log(`Save request with answers completed successfully`);
+    const urlData = await urlResult.json();
+    const initialUrl = urlData.initial_url;
+    console.log(`🎯 URL discovered: ${initialUrl}`);
 
-    // Complete task - automation is now ready
-    await TaskStateManager.setTask("AutomationReady", "completed", {
-      userRequest,
-      userAnswers: answers
-    });
-
-    return result;
-
-  } catch (error) {
-    // Handle task failure
-    await TaskStateManager.setTask("SavingUserData", "error", {
+    // Step 2: Complete URL discovery and start data saving
+    await TaskStateManager.setTask("UrlDiscovery", "completed", {
       userRequest,
       userAnswers: answers,
-      errorMessage: error instanceof Error ? error.message : 'Unknown error'
+      initialUrl
     });
+
+    await TaskStateManager.setTask("DataSaving", "loading", {
+      userRequest,
+      userAnswers: answers,
+      initialUrl
+    });
+
+    // Step 3: Save the complete data
+    console.log("💾 Starting data saving with URL:", initialUrl);
+    const saveResult = await fetch(API_CONFIG.BASE_URL + API_CONFIG.ENDPOINTS.SAVE_REQUEST_WITH_ANSWERS, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_request: userRequest,
+        additional_info: {
+          ...answers,
+          initial_url: initialUrl
+        }
+      }),
+    });
+
+    if (!saveResult.ok) {
+      throw new Error(`Data saving failed: ${saveResult.status} ${saveResult.statusText}`);
+    }
+
+    const saveData = await saveResult.json();
+    console.log("✅ Complete process finished successfully");
+
+    // Step 4: Complete data saving - automation ready
+    await TaskStateManager.setTask("DataSaving", "completed", {
+      userRequest,
+      userAnswers: answers,
+      initialUrl
+    });
+
+    return {
+      initialUrl,
+      saveResult: saveData
+    };
+
+  } catch (error) {
+    console.error("❌ Process user submission failed:", error);
+
+    // Set appropriate error state
+    const currentTask = await TaskStateManager.getCurrentTask();
+    if (currentTask?.taskName === "UrlDiscovery") {
+      await TaskStateManager.setTask("UrlDiscovery", "error", {
+        userRequest,
+        userAnswers: answers,
+        errorMessage: error instanceof Error ? error.message : 'URL discovery failed'
+      });
+    } else {
+      await TaskStateManager.setTask("DataSaving", "error", {
+        userRequest,
+        userAnswers: answers,
+        errorMessage: error instanceof Error ? error.message : 'Data saving failed'
+      });
+    }
+
     throw error;
   }
 }
@@ -244,7 +245,7 @@ async function handleTextRequest(message: any) {
 
   // Start task state tracking for analyze operation
   if (operation === "analyze") {
-    await TaskStateManager.setTask("AnalyzingUserText", "loading", {
+    await TaskStateManager.setTask("TextAnalysis", "loading", {
       userRequest
     });
   }
@@ -332,7 +333,7 @@ async function handleTextRequest(message: any) {
 
     // Complete task state tracking for analyze operation
     if (operation === "analyze") {
-      await TaskStateManager.setTask("AnalysisComplete", "completed", {
+      await TaskStateManager.setTask("TextAnalysis", "completed", {
         userRequest,
         missingFields: result.missing_information || [],
         needsMoreInfo: result.needs_more_info
@@ -344,7 +345,7 @@ async function handleTextRequest(message: any) {
   } catch (error) {
     // Handle task failure for analyze operation
     if (operation === "analyze") {
-      await TaskStateManager.setTask("AnalyzingUserText", "error", {
+      await TaskStateManager.setTask("TextAnalysis", "error", {
         userRequest,
         errorMessage: error instanceof Error ? error.message : 'Unknown error'
       });
