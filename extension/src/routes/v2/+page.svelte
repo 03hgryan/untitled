@@ -3,7 +3,7 @@
   import { TextAnalysisService, type AnalysisResult } from "../../lib/services/textAnalysisService";
   import { ErrorHandler } from "../../lib/utils/errorHandler";
   import { NetworkDetectionService, type NetworkDetectionResults } from "../../lib/services/networkDetectionService";
-  import { ScreenshotService, type ScreenshotResult } from "../../lib/services/screenshotService";
+  import { ScreenshotService, type ScreenshotResult, type ScreenshotDebugInfo } from "../../lib/services/screenshotService";
 
   // Simple local state - will be replaced with new state management
   let textInput = "";
@@ -21,10 +21,21 @@
   // Screen capture testing
   let captureResult: string | null = null;
   let captureInfo: ScreenshotResult | null = null;
+  let debugInfo: ScreenshotDebugInfo | null = null;
   let captureLogs: string[] = [];
   let captureDelay = 150; // Current delay setting
   let networkTestResults: NetworkDetectionResults | null = null;
   let isDetectingNetwork = false;
+  let captureMethod: 'frontend' | 'background' = 'frontend'; // Screenshot method
+  let isCapturingBackground = false;
+
+  // Automation execution state
+  let automationInitialUrl = "";
+  let isExecutingAutomation = false;
+  let automationSteps: any[] = [];
+  let currentStepIndex = 0;
+  let automationLogs: string[] = [];
+  let automationScreenshot: string | null = null;
 
   /**
    * Loads current task state from background
@@ -347,8 +358,139 @@
    * Starts automation execution
    */
   async function startAutomation(): Promise<void> {
-    console.log("Starting automation execution...");
+    if (isExecutingAutomation) {
+      console.log("Automation already in progress");
+      return;
+    }
+
+    try {
+      isExecutingAutomation = true;
+      automationLogs = [];
+      automationScreenshot = null;
+      error = null;
+
+      // Log start
+      const startLog = "🚀 Starting automation execution...";
+      console.log(startLog);
+      automationLogs = [...automationLogs, `[${new Date().toLocaleTimeString()}] ${startLog}`];
+
+      // Step 1: Load task state to get initial URL
+      const loadLog = "📋 Loading task state to get initial URL...";
+      console.log(loadLog);
+      automationLogs = [...automationLogs, `[${new Date().toLocaleTimeString()}] ${loadLog}`];
+
+      const taskStateResponse = await chrome.runtime.sendMessage({
+        type: "GET_CURRENT_TASK_STATE",
+      });
+
+      if (!taskStateResponse.success || !taskStateResponse.taskState) {
+        throw new Error("No task state found - please complete the request form first");
+      }
+
+      // Extract initial URL from task state
+      const taskState = taskStateResponse.taskState;
+      const initialUrl = taskState.data?.initialUrl;
+
+      if (!initialUrl) {
+        throw new Error("No initial URL found in task state");
+      }
+
+      automationInitialUrl = initialUrl;
+      const urlLog = `🎯 Found initial URL: ${initialUrl}`;
+      console.log(urlLog);
+      automationLogs = [...automationLogs, `[${new Date().toLocaleTimeString()}] ${urlLog}`];
+
+      // Step 2: Navigate to the URL
+      const navLog = `🌐 Navigating to: ${initialUrl}`;
+      console.log(navLog);
+      automationLogs = [...automationLogs, `[${new Date().toLocaleTimeString()}] ${navLog}`];
+
+      const [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!currentTab.id) {
+        throw new Error("No active tab found");
+      }
+
+      // Navigate to the URL
+      await chrome.tabs.update(currentTab.id, { url: initialUrl });
+
+      // Wait for page to load
+      const waitLog = "⏳ Waiting for page to load...";
+      console.log(waitLog);
+      automationLogs = [...automationLogs, `[${new Date().toLocaleTimeString()}] ${waitLog}`];
+
+      // Wait for navigation to complete
+      await new Promise((resolve) => {
+        const checkComplete = () => {
+          chrome.tabs.get(currentTab.id!, (tab) => {
+            if (tab.status === 'complete') {
+              resolve(undefined);
+            } else {
+              setTimeout(checkComplete, 100);
+            }
+          });
+        };
+        checkComplete();
+      });
+
+      const loadedLog = "✅ Page loaded successfully";
+      console.log(loadedLog);
+      automationLogs = [...automationLogs, `[${new Date().toLocaleTimeString()}] ${loadedLog}`];
+
+      // Step 3: Capture background screenshot
+      const screenshotLog = "📸 Capturing background screenshot...";
+      console.log(screenshotLog);
+      automationLogs = [...automationLogs, `[${new Date().toLocaleTimeString()}] ${screenshotLog}`];
+
+      const screenshotResponse = await chrome.runtime.sendMessage({
+        type: "CAPTURE_SCREENSHOT_BACKGROUND",
+        options: {
+          format: 'png',
+          quality: 90,
+          delay: captureDelay
+        }
+      });
+
+      if (!screenshotResponse.success) {
+        throw new Error(screenshotResponse.error?.message || "Screenshot capture failed");
+      }
+
+      // Store screenshot
+      automationScreenshot = `data:image/png;base64,${screenshotResponse.result.data}`;
+
+      const captureCompleteLog = "✅ Screenshot captured successfully";
+      console.log(captureCompleteLog);
+      automationLogs = [...automationLogs, `[${new Date().toLocaleTimeString()}] ${captureCompleteLog}`];
+
+      // Step 4: Prepare automation context
+      const contextLog = "⚙️ Preparing automation context...";
+      console.log(contextLog);
+      automationLogs = [...automationLogs, `[${new Date().toLocaleTimeString()}] ${contextLog}`];
+
+      const automationContext = {
+        initialUrl: automationInitialUrl,
+        userRequest: textInput,
+        userAnswers: answers,
+        screenshot: automationScreenshot,
+        timestamp: new Date().toISOString()
+      };
+
+      // Log context prepared
+      const contextCompleteLog = "✅ Automation context prepared - ready for step generation";
+      console.log(contextCompleteLog);
+      automationLogs = [...automationLogs, `[${new Date().toLocaleTimeString()}] ${contextCompleteLog}`];
+
+      console.log("🎯 Automation setup complete:", automationContext);
+
+    } catch (err: any) {
+      const errorLog = `❌ Automation failed: ${err.message}`;
+      console.error(errorLog);
+      automationLogs = [...automationLogs, `[${new Date().toLocaleTimeString()}] ${errorLog}`];
+      error = err.message;
+    } finally {
+      isExecutingAutomation = false;
+    }
   }
+
 
   /**
    * Helper function to log messages both to console and frontend
@@ -362,12 +504,23 @@
 
 
   /**
-   * Captures full page screenshot using ScreenshotService
+   * Captures full page screenshot using selected method
    */
   async function testScreenCapture() {
+    if (captureMethod === 'frontend') {
+      await testFrontendScreenCapture();
+    } else {
+      await testBackgroundScreenCapture();
+    }
+  }
+
+  /**
+   * Captures full page screenshot using frontend ScreenshotService
+   */
+  async function testFrontendScreenCapture() {
     // Prevent concurrent captures
     if (ScreenshotService.isCapturingNow) {
-      logCapture("Screenshot capture already in progress");
+      logCapture("Frontend screenshot capture already in progress");
       return;
     }
 
@@ -375,8 +528,11 @@
       // Clear previous results
       captureResult = null;
       captureInfo = null;
+      debugInfo = null;
       error = null;
       captureLogs = []; // Clear previous logs
+
+      logCapture("🎯 Using frontend capture method");
 
       // Get current tab for debug info
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -396,10 +552,76 @@
       captureResult = ScreenshotService.toDataUrl(result.data, 'png');
       captureInfo = result;
 
+      // Create debug info if we have tab info
+      if (tab.id) {
+        debugInfo = ScreenshotService.createDebugInfo(tab, result);
+      }
 
     } catch (err: any) {
       error = err.message;
-      logCapture(`❌ Capture failed: ${error}`);
+      logCapture(`❌ Frontend capture failed: ${error}`);
+    }
+  }
+
+  /**
+   * Captures full page screenshot using background service
+   */
+  async function testBackgroundScreenCapture() {
+    if (isCapturingBackground) {
+      logCapture("Background screenshot capture already in progress");
+      return;
+    }
+
+    try {
+      isCapturingBackground = true;
+
+      // Clear previous results
+      captureResult = null;
+      captureInfo = null;
+      debugInfo = null;
+      error = null;
+      captureLogs = []; // Clear previous logs
+
+      logCapture("🚀 Using background capture method");
+
+      // Send screenshot request to background service
+      const response = await chrome.runtime.sendMessage({
+        type: "CAPTURE_SCREENSHOT_BACKGROUND",
+        options: {
+          format: 'png',
+          quality: 90,
+          delay: captureDelay
+        }
+      });
+
+      if (!response.success) {
+        throw new Error(response.error?.message || response.error || "Background screenshot capture failed");
+      }
+
+      const result = response.result;
+
+      // Store results
+      captureResult = `data:image/png;base64,${result.data}`;
+      captureInfo = result;
+      debugInfo = result.debugInfo;
+
+      // Add logs from background service
+      if (result.logs) {
+        captureLogs = [...captureLogs, ...result.logs];
+      }
+
+      logCapture(`✅ Background capture completed (${result.captureMethod})`);
+
+    } catch (err: any) {
+      error = err.message;
+      logCapture(`❌ Background capture failed: ${error}`);
+
+      // Add error logs if available
+      if (err.logs) {
+        captureLogs = [...captureLogs, ...err.logs];
+      }
+    } finally {
+      isCapturingBackground = false;
     }
   }
 
@@ -480,6 +702,20 @@
       </button>
 
       <div class="capture-controls">
+        <div class="method-control">
+          <label>Capture Method:</label>
+          <div class="method-options">
+            <label class="method-option">
+              <input type="radio" bind:group={captureMethod} value="frontend" />
+              Frontend (Popup)
+            </label>
+            <label class="method-option">
+              <input type="radio" bind:group={captureMethod} value="background" />
+              Background (Service Worker)
+            </label>
+          </div>
+        </div>
+
         <div class="delay-control">
           <label for="capture-delay">Stabilization Delay (ms):</label>
           <div class="delay-input-group">
@@ -490,13 +726,13 @@
               min="0"
               max="2000"
               step="50"
-              disabled={ScreenshotService.isCapturingNow}
+              disabled={ScreenshotService.isCapturingNow || isCapturingBackground}
               on:change={() => updateDelaySettings(captureDelay)}
             />
             <button
               class="btn test-btn detect-btn"
               on:click={runNetworkDetection}
-              disabled={isDetectingNetwork || ScreenshotService.isCapturingNow}
+              disabled={isDetectingNetwork || ScreenshotService.isCapturingNow || isCapturingBackground}
               title="Run network detection to find optimal delay"
             >
               {#if isDetectingNetwork}
@@ -519,11 +755,13 @@
           </span>
         </div>
 
-        <button class="btn secondary" on:click={testScreenCapture} disabled={ScreenshotService.isCapturingNow}>
+        <button class="btn secondary" on:click={testScreenCapture} disabled={ScreenshotService.isCapturingNow || isCapturingBackground}>
           {#if ScreenshotService.isCapturingNow}
-            Capturing Full Page...
+            Capturing Full Page (Frontend)...
+          {:else if isCapturingBackground}
+            Capturing Full Page (Background)...
           {:else}
-            Capture Full Page
+            Capture Full Page ({captureMethod})
           {/if}
         </button>
       </div>
@@ -577,6 +815,46 @@
     </div>
   {/if}
 
+  <!-- Automation Execution Section -->
+  {#if isExecutingAutomation || automationLogs.length > 0 || automationScreenshot}
+    <div class="automation-section">
+      <h3>Automation Execution</h3>
+
+      {#if automationInitialUrl}
+        <div class="automation-info">
+          <p><strong>Target URL:</strong> {automationInitialUrl}</p>
+          <p><strong>Status:</strong>
+            {#if isExecutingAutomation}
+              <span class="status-running">🔄 Running...</span>
+            {:else if automationScreenshot}
+              <span class="status-ready">✅ Ready for step generation</span>
+            {:else}
+              <span class="status-idle">⏸️ Idle</span>
+            {/if}
+          </p>
+        </div>
+      {/if}
+
+      {#if automationLogs.length > 0}
+        <div class="automation-logs">
+          <h4>Execution Logs</h4>
+          <div class="logs-container">
+            {#each automationLogs as log}
+              <div class="log-entry">{log}</div>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      {#if automationScreenshot}
+        <div class="automation-screenshot">
+          <h4>Current Page Screenshot</h4>
+          <img src={automationScreenshot} alt="Automation page screenshot" />
+        </div>
+      {/if}
+    </div>
+  {/if}
+
   <!-- Capture Logs -->
   {#if captureLogs.length > 0}
     <div class="capture-logs-section">
@@ -603,6 +881,13 @@
         Download Image
       </button>
 
+      <!-- Debug info -->
+      {#if debugInfo}
+        <div class="debug-info">
+          <h4>Debug Info</h4>
+          <pre>{JSON.stringify(debugInfo, null, 2)}</pre>
+        </div>
+      {/if}
 
       <img src={captureResult} alt="Full page screenshot" />
     </div>
@@ -766,6 +1051,36 @@
     margin-top: 12px;
   }
 
+  .method-control {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .method-control label {
+    font-weight: 500;
+    font-size: 14px;
+    color: #333;
+  }
+
+  .method-options {
+    display: flex;
+    gap: 16px;
+  }
+
+  .method-option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: #555;
+    cursor: pointer;
+  }
+
+  .method-option input[type="radio"] {
+    margin: 0;
+  }
+
   .delay-control {
     display: flex;
     flex-direction: column;
@@ -819,6 +1134,77 @@
     font-style: italic;
   }
 
+  .automation-section {
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    padding: 20px;
+    margin-top: 20px;
+    background: #f9f9f9;
+  }
+
+  .automation-section h3 {
+    margin: 0 0 16px 0;
+    font-size: 16px;
+    color: #333;
+  }
+
+  .automation-info {
+    background: #fff;
+    border-radius: 4px;
+    padding: 12px;
+    margin-bottom: 16px;
+    border: 1px solid #e0e0e0;
+  }
+
+  .automation-info p {
+    margin: 4px 0;
+    font-size: 14px;
+    color: #555;
+  }
+
+  .status-running {
+    color: #ff9800;
+    font-weight: 500;
+  }
+
+  .status-ready {
+    color: #4caf50;
+    font-weight: 500;
+  }
+
+  .status-idle {
+    color: #6c757d;
+    font-weight: 500;
+  }
+
+  .automation-logs {
+    margin-bottom: 16px;
+  }
+
+  .automation-logs h4 {
+    margin: 0 0 8px 0;
+    font-size: 14px;
+    color: #333;
+  }
+
+  .automation-screenshot {
+    margin-top: 16px;
+  }
+
+  .automation-screenshot h4 {
+    margin: 0 0 12px 0;
+    font-size: 14px;
+    color: #333;
+  }
+
+  .automation-screenshot img {
+    max-width: 100%;
+    height: auto;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    display: block;
+    margin: 0 auto;
+  }
 
   .capture-logs-section {
     border: 1px solid #ddd;
@@ -891,4 +1277,25 @@
     margin: 0 auto;
   }
 
+  .debug-info {
+    background: #f5f5f5;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    padding: 12px;
+    margin: 16px 0;
+    font-size: 12px;
+    overflow-x: auto;
+  }
+
+  .debug-info h4 {
+    margin: 0 0 8px 0;
+    font-size: 14px;
+    color: #333;
+  }
+
+  .debug-info pre {
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
 </style>

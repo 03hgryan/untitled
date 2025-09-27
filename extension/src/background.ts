@@ -118,8 +118,173 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
         sendResponse({ success: false, error: error.message });
       });
     return true;
+  } else if (message.type === "CAPTURE_SCREENSHOT_BACKGROUND") {
+    console.log("📸 CAPTURE_SCREENSHOT_BACKGROUND requested with options:", message.options);
+    handleBackgroundScreenshotCapture(message.options)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        console.error("❌ Background screenshot capture failed:", error);
+        sendResponse({ success: false, error: error.message });
+      });
+    return true;
   }
 });
+
+// Background Screenshot Service functionality
+async function handleBackgroundScreenshotCapture(options: any = {}): Promise<any> {
+  console.log("📸 Background: Starting screenshot capture with options:", options);
+
+  const { format = "png", quality = 90, delay = 0 } = options;
+  let tabId: number | undefined;
+  const logs: string[] = [];
+
+  const log = (message: string, data?: any) => {
+    const timestamp = new Date().toLocaleTimeString();
+    const logMessage = data ? `[${timestamp}] ${message}: ${JSON.stringify(data)}` : `[${timestamp}] ${message}`;
+    console.log(logMessage);
+    logs.push(logMessage);
+  };
+
+  try {
+    log("Starting background screenshot capture");
+
+    // Get the current active tab
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+
+    if (!tab.id) {
+      throw new Error("No active tab found");
+    }
+    tabId = tab.id;
+
+    log(`Target tab: ${tab.url}`);
+
+    // Check if debugger is already attached
+    const targets = await chrome.debugger.getTargets();
+    const existingTarget = targets.find(target =>
+      target.tabId === tabId && target.attached
+    );
+
+    if (existingTarget) {
+      log("Debugger already attached, reusing connection");
+    } else {
+      log("Attempting debugger attachment");
+
+      try {
+        await chrome.debugger.attach({ tabId }, "1.0");
+        log("Debugger attached successfully");
+      } catch (error: any) {
+        throw new Error(`Failed to attach debugger: ${error.message}`);
+      }
+    }
+
+    // Verify debugger is actually attached
+    const verifyTargets = await chrome.debugger.getTargets();
+    const attachedTarget = verifyTargets.find(target =>
+      target.tabId === tabId && target.attached
+    );
+
+    if (!attachedTarget) {
+      throw new Error("Debugger not properly attached");
+    }
+    log("✅ Debugger attachment verified");
+
+    // Enable Page domain (required for screenshot)
+    try {
+      await chrome.debugger.sendCommand({ tabId }, "Page.enable", {});
+      log("Page domain enabled");
+    } catch (error: any) {
+      throw new Error(`Failed to enable Page domain: ${error.message}`);
+    }
+
+    // User-configurable delay to allow domains to stabilize
+    if (delay > 0) {
+      log(`Waiting ${delay}ms for domains to stabilize`);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+
+    // Capture full page screenshot
+    const result: any = await chrome.debugger.sendCommand({ tabId }, "Page.captureScreenshot", {
+      format,
+      captureBeyondViewport: true,
+      quality,
+    });
+
+    if (!result || !result.data) {
+      throw new Error("Screenshot capture returned no data");
+    }
+
+    // Detach debugger
+    await chrome.debugger.detach({ tabId });
+    log("Debugger detached");
+
+    // Get page info for dimensions
+    const pageInfo = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => ({
+        url: window.location.href,
+        title: document.title,
+        pageWidth: Math.max(document.body.scrollWidth, document.documentElement.scrollWidth),
+        pageHeight: Math.max(document.body.scrollHeight, document.documentElement.scrollHeight),
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        devicePixelRatio: window.devicePixelRatio || 1,
+      }),
+    });
+
+    const info = pageInfo[0]?.result || {
+      pageWidth: 1920,
+      pageHeight: 1080,
+      devicePixelRatio: 1,
+      url: tab.url || "",
+      title: tab.title || "",
+    };
+
+    log(`✅ Capture complete: ${info.pageWidth}×${info.pageHeight}px`);
+
+    // Create debug info
+    const debugInfo = {
+      tabId: tab.id,
+      tabStatus: tab.status,
+      tabUrl: info.url,
+      hasResultData: !!result.data,
+      resultDataLength: result.data.length,
+      imageWidth: info.pageWidth,
+      imageHeight: info.pageHeight,
+      timestamp: new Date().toISOString(),
+    };
+
+    return {
+      data: result.data,
+      width: info.pageWidth,
+      height: info.pageHeight,
+      devicePixelRatio: info.devicePixelRatio,
+      base64Length: result.data.length,
+      logs,
+      debugInfo,
+      captureMethod: "background",
+    };
+
+  } catch (error: any) {
+    log(`❌ Background capture failed: ${error.message}`);
+
+    // Make sure to detach debugger even if there's an error
+    if (tabId) {
+      try {
+        await chrome.debugger.detach({ tabId });
+        log("Debugger detached after error");
+      } catch (detachErr) {
+        console.error("Failed to detach debugger:", detachErr);
+      }
+    }
+
+    throw {
+      message: error.message,
+      logs,
+    };
+  }
+}
 
 // API Service functionality
 async function handleProcessUserSubmission(message: any) {
