@@ -9,6 +9,7 @@
 // Import only the configuration to keep it organized
 import { API_CONFIG, CHROME_CONFIG } from "./background/config";
 import { TaskStateManager } from "./lib/services/taskStateManager";
+import { AutomationStateManager } from "./lib/services/automationStateManager";
 
 // Message handler with all functionality inline for Chrome extension compatibility
 chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
@@ -118,6 +119,36 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
         sendResponse({ success: false, error: error.message });
       });
     return true;
+  } else if (message.type === "START_AUTOMATION") {
+    handleStartAutomation(message)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("Start automation failed:", error);
+      });
+    return true;
+  } else if (message.type === "COMPLETE_AUTOMATION") {
+    handleCompleteAutomation(message)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("Complete automation failed:", error);
+      });
+    return true;
+  } else if (message.type === "STOP_AUTOMATION") {
+    handleStopAutomation(message)
+      .then((result) => {
+        sendResponse({ success: true, result });
+      })
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message });
+        console.error("Stop automation failed:", error);
+      });
+    return true;
   } else if (message.type === "CAPTURE_SCREENSHOT_BACKGROUND") {
     console.log("📸 CAPTURE_SCREENSHOT_BACKGROUND requested with options:", message.options);
     handleBackgroundScreenshotCapture(message.options)
@@ -131,6 +162,68 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
     return true;
   }
 });
+
+// Helper function to update current automation step status using both state managers
+async function updateCurrentAutomationStep(
+  stepName: string,
+  status: 'loading' | 'completed' | 'error',
+  data?: any
+): Promise<void> {
+  try {
+    const currentTask = await TaskStateManager.getCurrentTask();
+    if (currentTask?.taskName === "Automation" && currentTask.taskStatus === "loading") {
+      const stepIndex = currentTask.data?.currentStepIndex || 0;
+      const steps = currentTask.data?.steps || [];
+      const sessionId = currentTask.data?.sessionId;
+
+      if (steps[stepIndex] && steps[stepIndex].stepName === stepName) {
+        console.log(`🔄 Updating automation step "${stepName}" to status: ${status}`);
+
+        // Update current step status in TaskStateManager
+        steps[stepIndex].status = status;
+        if (status === 'loading') {
+          steps[stepIndex].startedAt = new Date().toISOString();
+          console.log(`⏳ Step "${stepName}" started at ${steps[stepIndex].startedAt}`);
+        } else if (status === 'completed') {
+          steps[stepIndex].completedAt = new Date().toISOString();
+          console.log(`✅ Step "${stepName}" completed at ${steps[stepIndex].completedAt}`);
+          if (data?.screenshot) {
+            steps[stepIndex].screenshot = data.screenshot;
+            console.log(`📸 Step "${stepName}" screenshot saved`);
+          }
+        } else if (status === 'error' && data?.errorMessage) {
+          steps[stepIndex].errorMessage = data.errorMessage;
+          console.log(`❌ Step "${stepName}" failed: ${data.errorMessage}`);
+        }
+
+        // Update TaskStateManager with step changes
+        await TaskStateManager.setTask("Automation", "loading", {
+          ...currentTask.data,
+          steps
+        });
+
+        // Also log the step progress in AutomationStateManager for detailed tracking
+        if (sessionId) {
+          let logMessage = "";
+          if (status === 'loading') {
+            logMessage = `⏳ Starting step: ${stepName}`;
+          } else if (status === 'completed') {
+            logMessage = `✅ Completed step: ${stepName}${data?.screenshot ? ' (with screenshot)' : ''}`;
+          } else if (status === 'error') {
+            logMessage = `❌ Failed step: ${stepName} - ${data?.errorMessage || 'Unknown error'}`;
+          }
+
+          await AutomationStateManager.addLog(logMessage, sessionId);
+        }
+
+      } else {
+        console.warn(`⚠️ Step name mismatch: expected "${stepName}", found "${steps[stepIndex]?.stepName || 'none'}"`);
+      }
+    }
+  } catch (error) {
+    console.warn(`Failed to update automation step "${stepName}":`, error);
+  }
+}
 
 // Background Screenshot Service functionality
 async function handleBackgroundScreenshotCapture(options: any = {}): Promise<any> {
@@ -841,6 +934,125 @@ function performClick(x: number, y: number, _targetDescription: string) {
       error: `Click execution error: ${error}`,
       element_found: false,
     };
+  }
+}
+
+async function handleStartAutomation(message: any) {
+  console.log("🚀 Starting automation with message:", message);
+
+  try {
+    // Get current task state to retrieve initial URL and user data
+    const currentTask = await TaskStateManager.getCurrentTask();
+
+    if (!currentTask || currentTask.taskName !== "DataSaving" || currentTask.taskStatus !== "completed") {
+      throw new Error("No completed data saving task found - please complete the request form first");
+    }
+
+    const { userRequest, userAnswers, initialUrl } = currentTask.data;
+
+    if (!initialUrl) {
+      throw new Error("No initial URL found in completed task");
+    }
+
+    // Create automation session with steps array
+    const sessionId = await AutomationStateManager.createSession(initialUrl, userRequest, userAnswers);
+
+    // Initialize first step: Navigate to initial URL and capture screenshot
+    const initialStep = {
+      stepName: "Initial Page Load",
+      status: 'pending' as const,
+      needsNavigation: true,
+      targetUrl: initialUrl
+    };
+
+    // Add the initial step to the session
+    await AutomationStateManager.addLog("🚀 Starting automation with initial page load", sessionId);
+
+    // Set high-level automation task state
+    await TaskStateManager.setTask("Automation", "loading", {
+      userRequest,
+      userAnswers,
+      initialUrl,
+      isAutomation: true,
+      startedAt: new Date().toISOString(),
+      currentStepIndex: 0,
+      sessionId,
+      steps: [initialStep]
+    });
+
+    console.log(`🎯 Automation started for URL: ${initialUrl} with session: ${sessionId}`);
+
+    // Return success with the initial URL for navigation
+    return {
+      initialUrl,
+      userRequest,
+      userAnswers,
+      sessionId
+    };
+
+  } catch (error) {
+    // Set automation error state
+    await TaskStateManager.setTask("Automation", "error", {
+      isAutomation: true,
+      errorMessage: error instanceof Error ? error.message : 'Unknown automation error',
+      failedAt: new Date().toISOString()
+    });
+    throw error;
+  }
+}
+
+async function handleCompleteAutomation(message: any) {
+  console.log("✅ Completing automation");
+
+  try {
+    // Get current task to preserve data
+    const currentTask = await TaskStateManager.getCurrentTask();
+
+    if (!currentTask || currentTask.taskName !== "Automation") {
+      throw new Error("No active automation task found");
+    }
+
+    // Set automation task state to completed
+    await TaskStateManager.setTask("Automation", "completed", {
+      ...currentTask.data,
+      completedAt: new Date().toISOString()
+    });
+
+    console.log("🎯 Automation completed successfully");
+
+    return { success: true };
+
+  } catch (error) {
+    console.error("❌ Failed to complete automation:", error);
+    throw error;
+  }
+}
+
+async function handleStopAutomation(message: any) {
+  console.log("🛑 Stopping automation with message:", message);
+
+  try {
+    // Get current task to preserve data
+    const currentTask = await TaskStateManager.getCurrentTask();
+
+    if (!currentTask || currentTask.taskName !== "Automation") {
+      throw new Error("No active automation task found");
+    }
+
+    // Set automation task state to error
+    await TaskStateManager.setTask("Automation", "error", {
+      ...currentTask.data,
+      errorMessage: message.errorMessage || "Automation stopped",
+      stoppedAt: new Date().toISOString()
+    });
+
+    console.log("🛑 Automation stopped");
+
+    return { success: true };
+
+  } catch (error) {
+    console.error("❌ Failed to stop automation:", error);
+    throw error;
   }
 }
 
