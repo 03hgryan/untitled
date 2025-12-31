@@ -3,34 +3,26 @@
  */
 
 export interface AutomationStartResult {
+  automationId: string;
   initialUrl: string;
   userRequest: string;
   userAnswers: Record<string, string>;
 }
 
-export interface AutomationStep {
-  stepIndex: number;
-  stepName: string;
-  status: 'pending' | 'loading' | 'completed' | 'error';
-  needsNavigation: boolean;
-  targetUrl?: string;
-  screenshot?: string; // Required for all steps
-  startedAt?: string;
-  completedAt?: string;
-  errorMessage?: string;
-  data?: any;
-}
-
 export interface AutomationStatus {
-  taskName: string;
-  taskStatus: 'loading' | 'completed' | 'error';
-  isAutomation: boolean;
-  startedAt?: string;
+  automationId: string;
+  automationStatus: 'running' | 'paused' | 'completed' | 'error';
+  stepStatus: 'pending' | 'loading' | 'completed' | 'error';
+  stepName: string;
+  initialUrl: string;
+  userRequest: string;
+  userAnswers: Record<string, string>;
+  previousSteps: any[];  // Full AutomationStep type from AutomationStateManager
+  currentStep: any | null;
+  totalStepsCompleted: number;
+  startedAt: string;
   completedAt?: string;
   errorMessage?: string;
-  currentStepIndex: number;
-  steps: AutomationStep[];
-  data?: any;
 }
 
 export class AutomationService {
@@ -48,6 +40,7 @@ export class AutomationService {
     }
 
     return {
+      automationId: response.result.automationId,
       initialUrl: response.result.initialUrl,
       userRequest: response.result.userRequest,
       userAnswers: response.result.userAnswers
@@ -55,33 +48,18 @@ export class AutomationService {
   }
 
   /**
-   * Gets current automation status from background service
+   * Gets current automation status from AutomationStateManager via background
    */
   static async getAutomationStatus(): Promise<AutomationStatus | null> {
     const response = await chrome.runtime.sendMessage({
-      type: "GET_CURRENT_TASK_STATE"
+      type: "GET_AUTOMATION_STATUS"
     });
 
-    if (!response.success || !response.taskState) {
+    if (!response.success || !response.automation) {
       return null;
     }
 
-    const taskState = response.taskState;
-
-    // Only return if it's an automation task
-    if (taskState.taskName !== "Automation") {
-      return null;
-    }
-
-    return {
-      taskName: taskState.taskName,
-      taskStatus: taskState.taskStatus,
-      isAutomation: taskState.data?.isAutomation || false,
-      startedAt: taskState.data?.startedAt,
-      completedAt: taskState.data?.completedAt,
-      errorMessage: taskState.data?.errorMessage,
-      data: taskState.data
-    };
+    return response.automation;
   }
 
   /**
@@ -116,7 +94,7 @@ export class AutomationService {
    */
   static async validateAutomationStart(): Promise<{ valid: boolean; error?: string }> {
     try {
-      // Check if there's a completed DataSaving task
+      // Check if there's an automation-ready task
       const response = await chrome.runtime.sendMessage({
         type: "GET_CURRENT_TASK_STATE"
       });
@@ -130,17 +108,17 @@ export class AutomationService {
 
       const taskState = response.taskState;
 
-      if (taskState.taskName !== "DataSaving" || taskState.taskStatus !== "completed") {
+      if (taskState.phase !== "automation-ready" || taskState.status !== "completed") {
         return {
           valid: false,
           error: "Please complete the data saving process before starting automation"
         };
       }
 
-      if (!taskState.data?.initialUrl) {
+      if (!taskState.userRequest || !taskState.userAnswers) {
         return {
           valid: false,
-          error: "No initial URL found - please complete the request form"
+          error: "Missing user request or answers - please complete the request form"
         };
       }
 

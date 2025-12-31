@@ -1,11 +1,30 @@
 /**
- * Task State Manager - Simple background state management
+ * Task State Manager - UI Workflow State Management
+ * Purpose: Track which phase the user is in for UI restoration
+ * This is separate from automation execution details (see AutomationStateManager)
  */
 
+// Workflow phases for the user journey
+export type WorkflowPhase =
+  | 'text-analysis'      // User entering/analyzing request
+  | 'url-discovery'      // Finding initial URL from request
+  | 'data-saving'        // Saving request data to backend
+  | 'automation-ready'   // Ready to start automation
+  | 'automation-running'; // Automation is executing
+
 export interface TaskState {
-  taskName: string; // e.g., "AnalyzingUserText", "FindingInitialUrl", "SavingUserData", "AutomationReady"
-  taskStatus: 'loading' | 'completed' | 'error';
-  data: any; // Frontend display data only
+  phase: WorkflowPhase;
+  status: 'loading' | 'completed' | 'error';
+
+  // Minimal data for UI restoration
+  userRequest?: string;
+  userAnswers?: Record<string, string>;
+
+  // Reference to automation session when running
+  automationId?: string;
+
+  // Error message for UI display
+  errorMessage?: string;
 }
 
 export class TaskStateManager {
@@ -16,11 +35,54 @@ export class TaskStateManager {
    */
   static async setCurrentTask(taskState: TaskState): Promise<void> {
     try {
+      // Get previous state for comparison
+      const previousState = await this.getCurrentTask();
+
       await chrome.storage.local.set({ [this.STORAGE_KEY]: taskState });
-      console.log(`📋 Task state set: ${taskState.taskName} (${taskState.taskStatus})`);
-      console.log(`💾 Stored task data:`, taskState.data);
+
+      // Enhanced logging with state transition details
+      if (previousState) {
+        console.log(`\n${'='.repeat(60)}`);
+        console.log(`📋 TASK STATE TRANSITION`);
+        console.log(`${'='.repeat(60)}`);
+        console.log(`Previous: ${previousState.phase} (${previousState.status})`);
+        console.log(`Current:  ${taskState.phase} (${taskState.status})`);
+
+        if (previousState.phase !== taskState.phase) {
+          console.log(`🔄 Phase changed: ${previousState.phase} → ${taskState.phase}`);
+        }
+
+        if (previousState.status !== taskState.status) {
+          console.log(`📊 Status changed: ${previousState.status} → ${taskState.status}`);
+        }
+      } else {
+        console.log(`\n${'='.repeat(60)}`);
+        console.log(`📋 TASK STATE INITIALIZED`);
+        console.log(`${'='.repeat(60)}`);
+        console.log(`Phase:  ${taskState.phase}`);
+        console.log(`Status: ${taskState.status}`);
+      }
+
+      // Log additional details
+      if (taskState.userRequest) {
+        console.log(`📝 Request: ${taskState.userRequest.substring(0, 50)}${taskState.userRequest.length > 50 ? '...' : ''}`);
+      }
+
+      if (taskState.automationId) {
+        console.log(`🔗 Linked to automation: ${taskState.automationId}`);
+      }
+
+      if (taskState.errorMessage) {
+        console.log(`❌ Error: ${taskState.errorMessage}`);
+      }
+
+      console.log(`\n📄 Full Task State Object:`);
+      console.log(JSON.stringify(taskState, null, 2));
+      console.log(`${'='.repeat(60)}\n`);
+
     } catch (error) {
       console.error('❌ Failed to save task state:', error);
+      throw error;
     }
   }
 
@@ -33,8 +95,7 @@ export class TaskStateManager {
       const taskState = result[this.STORAGE_KEY] || null;
 
       if (taskState) {
-        console.log(`🔍 Retrieved task: ${taskState.taskName} (${taskState.taskStatus})`);
-        console.log(`📋 Task data:`, taskState.data);
+        console.log(`🔍 Retrieved task: ${taskState.phase} (${taskState.status})`);
       } else {
         console.log('🔍 No task state found');
       }
@@ -47,20 +108,29 @@ export class TaskStateManager {
   }
 
   /**
-   * Utility method to set task state
+   * Utility method to set task state with explicit parameters
    */
-  static async setTask(taskName: string, taskStatus: 'loading' | 'completed' | 'error', data: any = {}): Promise<void> {
+  static async setTask(
+    phase: WorkflowPhase,
+    status: 'loading' | 'completed' | 'error',
+    options: {
+      userRequest?: string;
+      userAnswers?: Record<string, string>;
+      automationId?: string;
+      errorMessage?: string;
+    } = {}
+  ): Promise<void> {
     const taskState: TaskState = {
-      taskName,
-      taskStatus,
-      data
+      phase,
+      status,
+      ...options
     };
 
     await this.setCurrentTask(taskState);
   }
 
   /**
-   * Clears the current task (when moving to next step or resetting)
+   * Clears the current task (when resetting workflow)
    */
   static async clearTask(): Promise<void> {
     try {
@@ -68,10 +138,26 @@ export class TaskStateManager {
 
       await chrome.storage.local.remove([this.STORAGE_KEY]);
 
-      console.log('🗑️ Task state cleared:', currentTask?.taskName || 'none');
+      console.log('🗑️ Task state cleared:', currentTask?.phase || 'none');
     } catch (error) {
       console.error('❌ Failed to clear task state:', error);
       throw error;
     }
+  }
+
+  /**
+   * Helper: Check if currently in automation phase
+   */
+  static async isAutomationRunning(): Promise<boolean> {
+    const taskState = await this.getCurrentTask();
+    return taskState?.phase === 'automation-running' && taskState.status === 'loading';
+  }
+
+  /**
+   * Helper: Get automation ID if in automation phase
+   */
+  static async getAutomationId(): Promise<string | null> {
+    const taskState = await this.getCurrentTask();
+    return taskState?.automationId || null;
   }
 }

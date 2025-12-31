@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { TextAnalysisService, type AnalysisResult } from "../../lib/services/textAnalysisService";
+  import { AutomationService, type AutomationStatus } from "../../lib/services/automationService";
   import { ErrorHandler } from "../../lib/utils/errorHandler";
   import { NetworkDetectionService, type NetworkDetectionResults } from "../../lib/services/networkDetectionService";
   import {
@@ -8,7 +9,6 @@
     type ScreenshotResult,
     type ScreenshotDebugInfo,
   } from "../../lib/services/screenshotService";
-  import { AutomationService, type AutomationStatus } from "../../lib/services/automationService";
 
   // Simple local state - will be replaced with new state management
   let textInput = "";
@@ -40,19 +40,25 @@
   let isAutomationRunning = false;
 
   /**
-   * Loads current automation status
+   * Loads current automation status from AutomationStateManager
    */
   async function loadAutomationStatus() {
     try {
       automationStatus = await AutomationService.getAutomationStatus();
-      isAutomationRunning = automationStatus?.taskStatus === "loading";
 
       if (automationStatus) {
+        isAutomationRunning = automationStatus.automationStatus === "running";
+
         console.log("📋 Automation status loaded:", {
-          status: automationStatus.taskStatus,
+          automationId: automationStatus.automationId,
+          automationStatus: automationStatus.automationStatus,
+          stepStatus: automationStatus.stepStatus,
+          stepName: automationStatus.stepName,
           isRunning: isAutomationRunning,
-          startedAt: automationStatus.startedAt,
+          totalStepsCompleted: automationStatus.totalStepsCompleted
         });
+      } else {
+        console.log("📋 No active automation found");
       }
     } catch (error) {
       console.error("❌ Error loading automation status:", error);
@@ -79,152 +85,167 @@
       if (response.success && response.taskState) {
         const taskState = response.taskState;
         console.log("📋 Task state successfully loaded:", {
-          taskName: taskState.taskName,
-          taskStatus: taskState.taskStatus,
-          hasData: !!taskState.data,
+          phase: taskState.phase,
+          status: taskState.status,
+          automationId: taskState.automationId
         });
 
-        if (taskState.data) {
-          console.log("📋 Task data:", taskState.data);
-        }
+        // Restore common data
+        textInput = taskState.userRequest || "";
+        answers = taskState.userAnswers || {};
 
-        // Restore UI state based on task name and status
-        console.log("🔄 Restoring UI for:", `${taskState.taskName} (${taskState.taskStatus})`);
+        // Restore UI state based on workflow phase
+        console.log("🔄 Restoring UI for:", `${taskState.phase} (${taskState.status})`);
 
-        if (taskState.taskName === "TextAnalysis") {
-          // Restore text analysis data
-          textInput = taskState.data?.userRequest || "";
+        switch (taskState.phase) {
+          case "text-analysis":
+            if (taskState.status === "loading") {
+              // Analysis in progress
+              isAnalyzing = true;
+              showTextRequestSection = true;
+              showMissingInfoSection = false;
+              showAutomationPage = false;
+            } else if (taskState.status === "completed") {
+              // Analysis completed - user needs to fill form
+              // Note: analysisResult needs to be fetched from API or stored
+              isAnalyzing = false;
+              showTextRequestSection = false;
+              showMissingInfoSection = true;
+              showAutomationPage = false;
+            } else if (taskState.status === "error") {
+              // Analysis failed
+              isAnalyzing = false;
+              error = taskState.errorMessage || "Analysis failed";
+              showTextRequestSection = true;
+              showMissingInfoSection = false;
+              showAutomationPage = false;
+            }
+            break;
 
-          if (taskState.taskStatus === "loading") {
-            // Analysis in progress
-            isAnalyzing = true;
-            showTextRequestSection = true;
-            showMissingInfoSection = false;
-          } else if (taskState.taskStatus === "completed") {
-            // Analysis completed - show missing info section if needed
-            isAnalyzing = false;
+          case "url-discovery":
+            // Recreate analysisResult for form display
             analysisResult = {
               request_id: "",
-              needs_more_info: taskState.data?.needsMoreInfo || false,
-              missing_information: taskState.data?.missingFields || [],
+              needs_more_info: true,
+              missing_information: Object.keys(answers).map((key) => ({
+                field_name: key,
+                question: `${key}:`,
+                required: true,
+              })),
               confidence: 0.8,
             };
 
-            if (taskState.data?.needsMoreInfo && taskState.data?.missingFields?.length > 0) {
+            if (taskState.status === "loading") {
+              // URL discovery in progress
+              isSaving = true;
               showTextRequestSection = false;
               showMissingInfoSection = true;
-            } else {
+              showAutomationPage = false;
+            } else if (taskState.status === "error") {
+              // URL discovery failed
+              isSaving = false;
+              error = taskState.errorMessage || "URL discovery failed";
               showTextRequestSection = false;
-              showMissingInfoSection = false;
-              isDataSaved = true;
+              showMissingInfoSection = true;
+              showAutomationPage = false;
             }
-          } else if (taskState.taskStatus === "error") {
-            // Analysis failed
-            isAnalyzing = false;
-            error = taskState.data?.errorMessage || "Analysis failed";
+            break;
+
+          case "data-saving":
+            // Recreate analysisResult for form display
+            analysisResult = {
+              request_id: "",
+              needs_more_info: true,
+              missing_information: Object.keys(answers).map((key) => ({
+                field_name: key,
+                question: `${key}:`,
+                required: true,
+              })),
+              confidence: 0.8,
+            };
+
+            if (taskState.status === "loading") {
+              // Data saving in progress
+              isSaving = true;
+              showTextRequestSection = false;
+              showMissingInfoSection = true;
+              showAutomationPage = false;
+            } else if (taskState.status === "error") {
+              // Data saving failed
+              isSaving = false;
+              error = taskState.errorMessage || "Data saving failed";
+              showTextRequestSection = false;
+              showMissingInfoSection = true;
+              showAutomationPage = false;
+            }
+            break;
+
+          case "automation-ready":
+            // Recreate analysisResult for form display
+            analysisResult = {
+              request_id: "",
+              needs_more_info: true,
+              missing_information: Object.keys(answers).map((key) => ({
+                field_name: key,
+                question: `${key}:`,
+                required: true,
+              })),
+              confidence: 0.8,
+            };
+
+            if (taskState.status === "completed") {
+              // Ready for automation - show "Start Automation" button
+              isSaving = false;
+              isDataSaved = true;
+              showTextRequestSection = false;
+              showMissingInfoSection = true;
+              showAutomationPage = false;
+              console.log("🚀 Ready for automation!");
+            } else if (taskState.status === "error") {
+              // Preparation failed
+              isSaving = false;
+              error = taskState.errorMessage || "Automation preparation failed";
+              showTextRequestSection = false;
+              showMissingInfoSection = true;
+              showAutomationPage = false;
+            }
+            break;
+
+          case "automation-running":
+            // Show automation dashboard
+            showTextRequestSection = false;
+            showMissingInfoSection = false;
+            showAutomationPage = true;
+            isDataSaved = true;
+
+            if (taskState.status === "loading") {
+              // Automation in progress
+              isAutomationRunning = true;
+              console.log("🚀 Automation in progress - UI restored");
+            } else if (taskState.status === "completed") {
+              // Automation completed
+              isAutomationRunning = false;
+              console.log("✅ Automation completed");
+            } else if (taskState.status === "error") {
+              // Automation failed
+              isAutomationRunning = false;
+              error = taskState.errorMessage || "Automation failed";
+            }
+            break;
+
+          default:
+            console.warn(`⚠️ Unknown workflow phase: ${taskState.phase}`);
+            // Default to text input
             showTextRequestSection = true;
             showMissingInfoSection = false;
-          }
-        } else if (taskState.taskName === "UrlDiscovery") {
-          // Restore URL discovery data
-          textInput = taskState.data?.userRequest || "";
-          answers = taskState.data?.userAnswers || {};
-
-          // Need to recreate analysisResult for the missing info form to work
-          analysisResult = {
-            request_id: "",
-            needs_more_info: true,
-            missing_information: Object.keys(answers).map((key) => ({
-              field_name: key,
-              question: `${key}:`,
-              required: true,
-            })),
-            confidence: 0.8,
-          };
-
-          if (taskState.taskStatus === "loading") {
-            // URL discovery in progress
-            isSaving = true;
-            showTextRequestSection = false;
-            showMissingInfoSection = true;
-          } else if (taskState.taskStatus === "completed") {
-            // URL found - data saving continues automatically in background
-            isSaving = true;
-            showTextRequestSection = false;
-            showMissingInfoSection = true;
-            console.log("🎯 URL found:", taskState.data?.initialUrl, "- data saving continues in background");
-          } else if (taskState.taskStatus === "error") {
-            // URL discovery failed
-            isSaving = false;
-            error = taskState.data?.errorMessage || "URL discovery failed";
-            showTextRequestSection = false;
-            showMissingInfoSection = true;
-          }
-        } else if (taskState.taskName === "DataSaving") {
-          // Restore data saving state
-          textInput = taskState.data?.userRequest || "";
-          answers = taskState.data?.userAnswers || {};
-
-          // Need to recreate analysisResult for the missing info form to work
-          analysisResult = {
-            request_id: "",
-            needs_more_info: true,
-            missing_information: Object.keys(answers).map((key) => ({
-              field_name: key,
-              question: `${key}:`,
-              required: true,
-            })),
-            confidence: 0.8,
-          };
-
-          if (taskState.taskStatus === "loading") {
-            // Data saving in progress
-            isSaving = true;
-            showTextRequestSection = false;
-            showMissingInfoSection = true;
-          } else if (taskState.taskStatus === "completed") {
-            // Everything complete - ready for automation
-            isSaving = false;
-            isDataSaved = true;
-            showTextRequestSection = false;
-            showMissingInfoSection = true;
-            console.log("🚀 Ready for automation!");
-          } else if (taskState.taskStatus === "error") {
-            // Data saving failed
-            isSaving = false;
-            error = taskState.data?.errorMessage || "Data saving failed";
-            showTextRequestSection = false;
-            showMissingInfoSection = true;
-          }
-        } else if (taskState.taskName === "Automation") {
-          // Restore automation state
-          textInput = taskState.data?.userRequest || "";
-          answers = taskState.data?.userAnswers || {};
-
-          // Show automation page
-          showTextRequestSection = false;
-          showMissingInfoSection = false;
-          showAutomationPage = true;
-
-          if (taskState.taskStatus === "loading") {
-            // Automation in progress
-            isAutomationRunning = true;
-            isDataSaved = true;
-            console.log("🚀 Automation in progress - UI restored");
-          } else if (taskState.taskStatus === "completed") {
-            // Automation completed
-            isAutomationRunning = false;
-            isDataSaved = true;
-            console.log("✅ Automation completed");
-          } else if (taskState.taskStatus === "error") {
-            // Automation failed
-            isAutomationRunning = false;
-            error = taskState.data?.errorMessage || "Automation failed";
-            isDataSaved = true;
-          }
+            showAutomationPage = false;
         }
       } else if (response.success && !response.taskState) {
         console.log("ℹ️ No task state found in background service - starting fresh");
+        // Reset to initial state
+        showTextRequestSection = true;
+        showMissingInfoSection = false;
+        showAutomationPage = false;
       } else {
         console.error("❌ Failed to load task state from background service:", response.error);
       }
@@ -780,38 +801,68 @@
         <div class="automation-status">
           <div class="status-header">
             <h4>Current Status</h4>
-            <span class="status-badge status-{automationStatus.taskStatus}">
-              {#if automationStatus.taskStatus === "loading"}
+            <span class="status-badge status-{automationStatus.automationStatus}">
+              {#if automationStatus.automationStatus === "running"}
                 🔄 Running
-              {:else if automationStatus.taskStatus === "completed"}
+              {:else if automationStatus.automationStatus === "completed"}
                 ✅ Completed
-              {:else if automationStatus.taskStatus === "error"}
+              {:else if automationStatus.automationStatus === "error"}
                 ❌ Error
-              {:else}
-                ⏸️ Idle
+              {:else if automationStatus.automationStatus === "paused"}
+                ⏸️ Paused
               {/if}
             </span>
           </div>
 
+          <!-- Current Step Display -->
+          {#if automationStatus.currentStep}
+            <div class="current-step">
+              <h4>Current Step</h4>
+              <div class="step-info">
+                <div class="step-name">
+                  <span class="step-icon">
+                    {#if automationStatus.stepStatus === "loading"}
+                      🔄
+                    {:else if automationStatus.stepStatus === "completed"}
+                      ✅
+                    {:else if automationStatus.stepStatus === "error"}
+                      ❌
+                    {:else}
+                      ⏳
+                    {/if}
+                  </span>
+                  <span class="step-text">{automationStatus.stepName}</span>
+                </div>
+                <div class="step-type">
+                  <span class="badge">{automationStatus.currentStep.actionType}</span>
+                </div>
+              </div>
+            </div>
+          {/if}
+
           <div class="automation-details">
             <div class="detail-item">
-              <strong>Request:</strong>
-              {textInput}
+              <strong>Automation ID:</strong>
+              <code>{automationStatus.automationId}</code>
             </div>
-            {#if automationStatus.data?.initialUrl}
-              <div class="detail-item">
-                <strong>Target URL:</strong>
-                <a href={automationStatus.data.initialUrl} target="_blank" rel="noopener noreferrer">
-                  {automationStatus.data.initialUrl}
-                </a>
-              </div>
-            {/if}
-            {#if automationStatus.startedAt}
-              <div class="detail-item">
-                <strong>Started:</strong>
-                {new Date(automationStatus.startedAt).toLocaleString()}
-              </div>
-            {/if}
+            <div class="detail-item">
+              <strong>Request:</strong>
+              {automationStatus.userRequest}
+            </div>
+            <div class="detail-item">
+              <strong>Target URL:</strong>
+              <a href={automationStatus.initialUrl} target="_blank" rel="noopener noreferrer">
+                {automationStatus.initialUrl}
+              </a>
+            </div>
+            <div class="detail-item">
+              <strong>Steps Completed:</strong>
+              {automationStatus.totalStepsCompleted}
+            </div>
+            <div class="detail-item">
+              <strong>Started:</strong>
+              {new Date(automationStatus.startedAt).toLocaleString()}
+            </div>
             {#if automationStatus.completedAt}
               <div class="detail-item">
                 <strong>Completed:</strong>
@@ -819,9 +870,34 @@
               </div>
             {/if}
           </div>
+
+          <!-- Previous Steps Display -->
+          {#if automationStatus.previousSteps && automationStatus.previousSteps.length > 0}
+            <div class="previous-steps">
+              <h4>Completed Steps</h4>
+              <div class="steps-list">
+                {#each automationStatus.previousSteps as step}
+                  <div class="step-item">
+                    <span class="step-number">{step.stepIndex + 1}</span>
+                    <span class="step-name">{step.stepName}</span>
+                    <span class="step-status status-{step.status}">
+                      {#if step.status === "completed"}
+                        ✅
+                      {:else if step.status === "error"}
+                        ❌
+                      {/if}
+                    </span>
+                    {#if step.duration}
+                      <span class="step-duration">{(step.duration / 1000).toFixed(2)}s</span>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {/if}
         </div>
 
-        {#if automationStatus.taskStatus === "error" && automationStatus.errorMessage}
+        {#if automationStatus.automationStatus === "error" && automationStatus.errorMessage}
           <div class="automation-error">
             <h4>Error Details</h4>
             <p>{automationStatus.errorMessage}</p>
@@ -829,16 +905,16 @@
         {/if}
 
         <div class="automation-actions">
-          {#if automationStatus.taskStatus === "loading"}
+          {#if automationStatus.automationStatus === "running"}
             <button
               class="btn secondary"
               on:click={() => AutomationService.stopAutomation().then(() => loadAutomationStatus())}
             >
               Stop Automation
             </button>
-          {:else if automationStatus.taskStatus === "error"}
+          {:else if automationStatus.automationStatus === "error"}
             <button class="btn primary" on:click={startAutomation}> Retry Automation </button>
-          {:else if automationStatus.taskStatus === "completed"}
+          {:else if automationStatus.automationStatus === "completed"}
             <button class="btn secondary" on:click={resetForm}> Start New Request </button>
           {/if}
 
